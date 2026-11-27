@@ -4,6 +4,10 @@
 
 Instead of digging through complex government dashboards or dense spreadsheets, ask your AI assistant (**Antigravity**, **Claude Desktop**, or **Cursor**) about any medication — and step through the findings one clear screen at a time.
 
+<p align="center">
+  <img src="docs/demo.gif" alt="PVS-Open Scroll Animation Demo — Lisinopril vs. Losartan for Angioedema" width="820" />
+</p>
+
 ---
 
 ## Start in 30 Seconds
