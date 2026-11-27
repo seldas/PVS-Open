@@ -228,9 +228,18 @@ export default function App() {
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
   const [mcpToast, setMcpToast] = useState<string | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState('');
-  const [apiKeyStatus, setApiKeyStatus] = useState<{ hasKey: boolean; masked: string | null }>({
+  const [apiKeyStatus, setApiKeyStatus] = useState<{
+    hasKey: boolean;
+    masked: string | null;
+    cloudMode: boolean;
+    mcpEndpoint: string;
+    openapiUrl: string;
+  }>({
     hasKey: false,
     masked: null,
+    cloudMode: false,
+    mcpEndpoint: '',
+    openapiUrl: '',
   });
   const [apiKeyToast, setApiKeyToast] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
@@ -251,7 +260,13 @@ export default function App() {
     setHealth(h);
     setStudies(list.studies);
     setMcpClients(mcpInfo.clients);
-    setApiKeyStatus({ hasKey: cfg.has_openfda_api_key, masked: cfg.masked_key });
+    setApiKeyStatus({
+      hasKey: cfg.has_openfda_api_key,
+      masked: cfg.masked_key,
+      cloudMode: cfg.cloud_mode,
+      mcpEndpoint: cfg.mcp_endpoint,
+      openapiUrl: cfg.openapi_url,
+    });
     // Only auto-load a study when explicitly deep-linked (?study=...) or requested via selectId.
     // Opening "/" directly (e.g. double-clicking PVS-Open.exe) always shows the Welcome onboarding flow.
     const targetId = selectId || new URLSearchParams(window.location.search).get('study');
@@ -338,7 +353,7 @@ export default function App() {
     e.preventDefault();
     try {
       const res = await api.saveApiKey(apiKeyInput.trim() || null);
-      setApiKeyStatus({ hasKey: res.has_openfda_api_key, masked: res.masked_key });
+      setApiKeyStatus((prev) => ({ ...prev, hasKey: res.has_openfda_api_key, masked: res.masked_key }));
       setApiKeyInput('');
       setApiKeyToast(
         res.has_openfda_api_key
@@ -353,7 +368,7 @@ export default function App() {
   async function handleClearApiKey() {
     try {
       const res = await api.saveApiKey(null);
-      setApiKeyStatus({ hasKey: res.has_openfda_api_key, masked: res.masked_key });
+      setApiKeyStatus((prev) => ({ ...prev, hasKey: res.has_openfda_api_key, masked: res.masked_key }));
       setApiKeyInput('');
       setApiKeyToast('API key removed (using default 1,000 requests/day quota).');
     } catch (err) {
@@ -562,46 +577,87 @@ export default function App() {
               )}
             </ScrollScreen>
 
-            {/* WELCOME SCREEN 2: 1-Click MCP Registration */}
+            {/* WELCOME SCREEN 2: 1-Click Local MCP or Cloud Remote Endpoints */}
             <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
-              {() => (
-                <>
-                  <div className="kicker">Step 1 of 2 · Connect MCP</div>
-                  <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
-                    Link Your AI Assistant
-                  </h2>
-                  <p className="lead-line">
-                    Click once to connect PVS-Open to your desktop AI tool, then restart that app to enable live FDA queries.
-                  </p>
-                  <div className="trio-grid">
-                    {mcpClients.map((c) => (
+              {() =>
+                apiKeyStatus.cloudMode ? (
+                  <>
+                    <div className="kicker">Step 1 of 2 · Connect Cloud AI</div>
+                    <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
+                      Link ChatGPT or Claude.ai
+                    </h2>
+                    <p className="lead-line">
+                      Paste either endpoint below into your cloud AI assistant to run live openFDA analyses and get
+                      shareable visual links.
+                    </p>
+                    <div className="bars-stage" style={{ gap: 12, padding: 20 }}>
                       <button
-                        key={c.client}
                         type="button"
-                        className="trio-card"
-                        style={{
-                          cursor: 'pointer',
-                          borderColor: c.registered ? '#10b981' : undefined,
-                          transition: 'transform 0.2s ease, border-color 0.2s ease',
+                        className="chip-btn"
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12 }}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(apiKeyStatus.mcpEndpoint).catch(() => {});
+                          setCopiedPrompt('mcp');
+                          setTimeout(() => setCopiedPrompt(null), 2000);
                         }}
-                        onClick={() => handleRegisterMcp(c.client)}
                       >
-                        <div style={{ fontSize: 18, fontWeight: 700, textTransform: 'capitalize', color: 'var(--text)' }}>
-                          {c.client === 'claude' ? 'Claude Desktop' : c.client}
-                        </div>
-                        <div style={{ marginTop: 10 }}>
-                          <span className={`pill-badge ${c.registered ? 'pill-emerald' : 'pill-cyan'}`}>
-                            {c.registered ? '✓ Connected' : '+ Connect (1-Click)'}
-                          </span>
-                        </div>
+                        <span><strong>Remote MCP (Claude.ai / ChatGPT):</strong> {apiKeyStatus.mcpEndpoint}</span>
+                        <span style={{ color: 'var(--indigo)', fontWeight: 600 }}>{copiedPrompt === 'mcp' ? 'Copied ✓' : 'Copy'}</span>
                       </button>
-                    ))}
-                  </div>
-                  {mcpToast && (
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--indigo)' }}>{mcpToast}</div>
-                  )}
-                </>
-              )}
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12 }}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(apiKeyStatus.openapiUrl).catch(() => {});
+                          setCopiedPrompt('openapi');
+                          setTimeout(() => setCopiedPrompt(null), 2000);
+                        }}
+                      >
+                        <span><strong>ChatGPT Custom GPT OpenAPI:</strong> {apiKeyStatus.openapiUrl}</span>
+                        <span style={{ color: 'var(--indigo)', fontWeight: 600 }}>{copiedPrompt === 'openapi' ? 'Copied ✓' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="kicker">Step 1 of 2 · Connect MCP</div>
+                    <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
+                      Link Your AI Assistant
+                    </h2>
+                    <p className="lead-line">
+                      Click once to connect PVS-Open to your desktop AI tool, then restart that app to enable live FDA queries.
+                    </p>
+                    <div className="trio-grid">
+                      {mcpClients.map((c) => (
+                        <button
+                          key={c.client}
+                          type="button"
+                          className="trio-card"
+                          style={{
+                            cursor: 'pointer',
+                            borderColor: c.registered ? '#10b981' : undefined,
+                            transition: 'transform 0.2s ease, border-color 0.2s ease',
+                          }}
+                          onClick={() => handleRegisterMcp(c.client)}
+                        >
+                          <div style={{ fontSize: 18, fontWeight: 700, textTransform: 'capitalize', color: 'var(--text)' }}>
+                            {c.client === 'claude' ? 'Claude Desktop' : c.client}
+                          </div>
+                          <div style={{ marginTop: 10 }}>
+                            <span className={`pill-badge ${c.registered ? 'pill-emerald' : 'pill-cyan'}`}>
+                              {c.registered ? '✓ Connected' : '+ Connect (1-Click)'}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    {mcpToast && (
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--indigo)' }}>{mcpToast}</div>
+                    )}
+                  </>
+                )
+              }
             </ScrollScreen>
 
             {/* WELCOME SCREEN 3: How to Use in AI Chat */}
@@ -1155,73 +1211,89 @@ export default function App() {
               </button>
             </div>
 
-            {/* 1. Optional openFDA API Key */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {/* 1. Optional openFDA API Key (Local Mode) OR Cloud Endpoints (Cloud Mode) */}
+            {apiKeyStatus.cloudMode ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
-                  openFDA API Key (Optional)
+                  Cloud AI Endpoints
                 </span>
-                <span className={`pill-badge ${apiKeyStatus.hasKey ? 'pill-emerald' : 'pill-cyan'}`} style={{ padding: '3px 9px', fontSize: 11 }}>
-                  {apiKeyStatus.hasKey ? `✓ Saved (${apiKeyStatus.masked})` : 'Default Quota (1k/day)'}
-                </span>
+                <div style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>
+                  <strong>Remote MCP:</strong> <code>{apiKeyStatus.mcpEndpoint}</code>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>
+                  <strong>OpenAPI (ChatGPT GPTs):</strong> <code>{apiKeyStatus.openapiUrl}</code>
+                </div>
               </div>
-              <form onSubmit={handleSaveApiKey} style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="password"
-                  className="modal-input"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="Paste free openFDA API key (raises quota to 120k/day)..."
-                />
-                <button type="submit" className="hud-btn hud-btn-primary" style={{ whiteSpace: 'nowrap' }}>
-                  Save
-                </button>
-                {apiKeyStatus.hasKey && (
-                  <button type="button" className="hud-btn" onClick={handleClearApiKey}>
-                    Clear
-                  </button>
-                )}
-              </form>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Get a free key at{' '}
-                <a
-                  href="https://open.fda.gov/apis/authentication/"
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: 'var(--indigo)', fontWeight: 600 }}
-                >
-                  open.fda.gov/apis/authentication
-                </a>
-                . Stored locally and shared with your AI MCP tools automatically.
-              </div>
-              {apiKeyToast && (
-                <div style={{ fontSize: 12, color: 'var(--indigo)', fontWeight: 500 }}>{apiKeyToast}</div>
-              )}
-            </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                      openFDA API Key (Optional)
+                    </span>
+                    <span className={`pill-badge ${apiKeyStatus.hasKey ? 'pill-emerald' : 'pill-cyan'}`} style={{ padding: '3px 9px', fontSize: 11 }}>
+                      {apiKeyStatus.hasKey ? `✓ Saved (${apiKeyStatus.masked})` : 'Default Quota (1k/day)'}
+                    </span>
+                  </div>
+                  <form onSubmit={handleSaveApiKey} style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="password"
+                      className="modal-input"
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                      placeholder="Paste free openFDA API key (raises quota to 120k/day)..."
+                    />
+                    <button type="submit" className="hud-btn hud-btn-primary" style={{ whiteSpace: 'nowrap' }}>
+                      Save
+                    </button>
+                    {apiKeyStatus.hasKey && (
+                      <button type="button" className="hud-btn" onClick={handleClearApiKey}>
+                        Clear
+                      </button>
+                    )}
+                  </form>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Get a free key at{' '}
+                    <a
+                      href="https://open.fda.gov/apis/authentication/"
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: 'var(--indigo)', fontWeight: 600 }}
+                    >
+                      open.fda.gov/apis/authentication
+                    </a>
+                    . Stored locally and shared with your AI MCP tools automatically.
+                  </div>
+                  {apiKeyToast && (
+                    <div style={{ fontSize: 12, color: 'var(--indigo)', fontWeight: 500 }}>{apiKeyToast}</div>
+                  )}
+                </div>
 
-            {/* 2. 1-Click MCP Connection */}
-            <div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
-                Connect Desktop AI Companion (1-Click MCP)
-              </div>
-              <div className="preset-grid">
-                {mcpClients.map((c) => (
-                  <button
-                    key={c.client}
-                    type="button"
-                    className="chip-btn"
-                    style={c.registered ? { borderColor: '#10b981', color: '#059669', background: '#ecfdf5' } : undefined}
-                    onClick={() => handleRegisterMcp(c.client)}
-                  >
-                    {c.registered ? '✓ ' : '+ '}
-                    {c.client === 'claude' ? 'Claude Desktop' : c.client.charAt(0).toUpperCase() + c.client.slice(1)}
-                  </button>
-                ))}
-              </div>
-              {mcpToast && (
-                <div style={{ fontSize: 12, color: 'var(--indigo)', marginTop: 6 }}>{mcpToast}</div>
-              )}
-            </div>
+                {/* 2. 1-Click MCP Connection */}
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
+                    Connect Desktop AI Companion (1-Click MCP)
+                  </div>
+                  <div className="preset-grid">
+                    {mcpClients.map((c) => (
+                      <button
+                        key={c.client}
+                        type="button"
+                        className="chip-btn"
+                        style={c.registered ? { borderColor: '#10b981', color: '#059669', background: '#ecfdf5' } : undefined}
+                        onClick={() => handleRegisterMcp(c.client)}
+                      >
+                        {c.registered ? '✓ ' : '+ '}
+                        {c.client === 'claude' ? 'Claude Desktop' : c.client.charAt(0).toUpperCase() + c.client.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                  {mcpToast && (
+                    <div style={{ fontSize: 12, color: 'var(--indigo)', marginTop: 6 }}>{mcpToast}</div>
+                  )}
+                </div>
+              </>
+            )}
 
             {/* 3. Saved Studies History */}
             <div>

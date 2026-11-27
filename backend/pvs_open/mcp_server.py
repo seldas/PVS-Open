@@ -88,10 +88,20 @@ def _ensure_web_server_running(host: str, port: int) -> bool:
     return False
 
 
-def _dashboard_url(host: str, port: int, study_id: str | None = None, ensure_running: bool = False) -> str:
-    if ensure_running:
-        _ensure_web_server_running(host, port)
-    base = f"http://{host}:{port}"
+def _dashboard_url(
+    host: str,
+    port: int,
+    study_id: str | None = None,
+    ensure_running: bool = False,
+    settings: Any | None = None,
+) -> str:
+    cfg = settings or get_settings()
+    if cfg.public_url:
+        base = cfg.public_url
+    else:
+        if ensure_running and not cfg.cloud_mode:
+            _ensure_web_server_running(host, port)
+        base = f"http://{host}:{port}"
     return f"{base}/?study={study_id}" if study_id else base
 
 
@@ -503,12 +513,16 @@ def openfda_compare_drugs(
 @mcp.tool()
 def openfda_open_dashboard(study_id: str | None = None, launch_browser: bool = True) -> str:
     """
-    Ensure the lightweight localhost Web Companion is running and return (or open) its deep-linked URL.
-    Use when the user wants to visually inspect charts, signal tables, TTO distributions, or case line-listings.
+    Ensure the Web Companion is available and return its deep-linked URL (and open the browser in local mode).
+    Use when the user wants to visually inspect charts, signal stories, or head-to-head comparisons.
     """
     settings, _, _ = _runtime()
+    if settings.cloud_mode or settings.public_url:
+        url = _dashboard_url(settings.host, settings.port, study_id, settings=settings)
+        return _to_json({"running": True, "url": url, "launched_browser": False, "cloud_mode": True})
+
     running = _ensure_web_server_running(settings.host, settings.port)
-    url = _dashboard_url(settings.host, settings.port, study_id)
+    url = _dashboard_url(settings.host, settings.port, study_id, settings=settings)
     if running and launch_browser:
         webbrowser.open(url)
     return _to_json(
@@ -516,6 +530,7 @@ def openfda_open_dashboard(study_id: str | None = None, launch_browser: bool = T
             "running": running,
             "url": url,
             "launched_browser": bool(running and launch_browser),
+            "cloud_mode": False,
         }
     )
 

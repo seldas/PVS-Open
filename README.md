@@ -58,6 +58,21 @@ PVS-Open uses the public **openFDA** database (FAERS spontaneous reports and FDA
 ---
 
 <details>
+<summary><strong>Use with Cloud AI (ChatGPT Custom GPT / Claude.ai / Deploy Your Own)</strong></summary>
+
+Deploy PVS-Open to **Render**, **Google Cloud Run**, **Fly.io**, or **Railway** using the included `Dockerfile` or `render.yaml`:
+
+1. Set environment variables:
+   - `PVS_OPEN_CLOUD_MODE=true`
+   - `PVS_OPEN_PUBLIC_URL=https://your-service-url`
+   - `OPENFDA_API_KEY=<your-free-key>`
+2. Connect your cloud AI:
+   - **ChatGPT Custom GPT**: Create a GPT → **Actions** → import `https://your-service-url/openapi.json`.
+   - **Claude.ai / ChatGPT / Gemini CLI (Remote MCP)**: Add `https://your-service-url/mcp` as a Streamable HTTP MCP server.
+
+</details>
+
+<details>
 <summary><strong>For Developers: Run from Source</strong></summary>
 
 ### Run from Source

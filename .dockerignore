@@ -1,0 +1,13 @@
+.git/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+PVSOpenData/
+dist/
+build/
+releases/
+frontend/node_modules/
+.pytest_cache/
+docs/

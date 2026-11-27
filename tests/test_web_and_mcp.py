@@ -38,6 +38,28 @@ def test_fastapi_health_and_studies(monkeypatch, tmp_path) -> None:
     assert clear_key.json()["has_openfda_api_key"] is False
 
 
+def test_cloud_mode_guards_and_openapi(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("PVS_OPEN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PVS_OPEN_CLOUD_MODE", "true")
+    monkeypatch.setenv("PVS_OPEN_PUBLIC_URL", "https://pvs-open.example.com")
+    monkeypatch.setenv("PVS_OPEN_RATE_LIMIT_PER_MIN", "30")
+    app = create_app()
+    client = TestClient(app)
+
+    health = client.get("/api/health").json()
+    assert health["cloud_mode"] is True
+    assert health["mcp_endpoint"] == "https://pvs-open.example.com/mcp"
+    assert health["openapi_url"] == "https://pvs-open.example.com/openapi.json"
+
+    # Cloud mode blocks mutating server API key or writing local MCP files
+    assert client.post("/api/settings/api-key", json={"api_key": "abc"}).status_code == 403
+    assert client.post("/api/mcp/register?client=antigravity").status_code == 403
+
+    # OpenAPI schema advertises the public server URL for ChatGPT Custom GPT Actions
+    schema = client.get("/openapi.json").json()
+    assert schema["servers"][0]["url"] == "https://pvs-open.example.com"
+
+
 def test_mcp_tools_registered() -> None:
     if hasattr(mcp, "_tool_manager"):
         tool_names = {t.name for t in mcp._tool_manager.list_tools()}

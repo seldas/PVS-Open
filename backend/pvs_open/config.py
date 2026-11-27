@@ -79,6 +79,9 @@ class Settings:
     port: int
     cache_ttl_seconds: int
     frozen: bool
+    cloud_mode: bool
+    public_url: str | None
+    rate_limit_per_min: int
 
 
 def get_settings() -> Settings:
@@ -97,21 +100,29 @@ def get_settings() -> Settings:
 
     _load_dotenv(project_root / ".env")
 
+    cloud_mode = os.environ.get("PVS_OPEN_CLOUD_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+    raw_public_url = os.environ.get("PVS_OPEN_PUBLIC_URL", "").strip().rstrip("/")
+    public_url = raw_public_url or None
+
     raw_data_dir = os.environ.get("PVS_OPEN_DATA_DIR", "").strip()
     data_dir = Path(raw_data_dir).expanduser().resolve() if raw_data_dir else default_data_dir.resolve()
     exports_dir = data_dir / "exports"
     data_dir.mkdir(parents=True, exist_ok=True)
     exports_dir.mkdir(parents=True, exist_ok=True)
 
-    # User-saved key in settings.json takes priority over .env so Web UI changes take effect immediately
+    # User-saved key in settings.json takes priority over .env in local mode; in cloud mode prefer env var
     user_cfg = _read_user_settings(data_dir)
     saved_key = str(user_cfg.get("openfda_api_key") or "").strip()
     env_key = os.environ.get("OPENFDA_API_KEY", "").strip()
-    api_key = saved_key or env_key or None
+    api_key = (env_key or saved_key or None) if cloud_mode else (saved_key or env_key or None)
 
-    host = os.environ.get("PVS_OPEN_HOST", "127.0.0.1").strip() or "127.0.0.1"
-    port = int(os.environ.get("PVS_OPEN_PORT", "8788").strip() or "8788")
+    default_host = "0.0.0.0" if cloud_mode else "127.0.0.1"
+    host = os.environ.get("PVS_OPEN_HOST", default_host).strip() or default_host
+    raw_port = os.environ.get("PORT") or os.environ.get("PVS_OPEN_PORT") or "8788"
+    port = int(raw_port.strip() or "8788")
     cache_ttl = int(os.environ.get("PVS_OPEN_CACHE_TTL", "3600").strip() or "3600")
+    default_rl = "60" if cloud_mode else "0"
+    rate_limit = int(os.environ.get("PVS_OPEN_RATE_LIMIT_PER_MIN", default_rl).strip() or default_rl)
 
     return Settings(
         project_root=project_root,
@@ -124,4 +135,7 @@ def get_settings() -> Settings:
         port=port,
         cache_ttl_seconds=cache_ttl,
         frozen=frozen,
+        cloud_mode=cloud_mode,
+        public_url=public_url,
+        rate_limit_per_min=rate_limit,
     )

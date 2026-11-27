@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: pvs-open
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PVS_OPEN_CLOUD_MODE
+        value: "true"
+      - key: PVS_OPEN_RATE_LIMIT_PER_MIN
+        value: "60"
+      - key: PVS_OPEN_PUBLIC_URL
+        sync: false
+      - key: OPENFDA_API_KEY
+        sync: false

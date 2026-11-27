@@ -1,12 +1,15 @@
-"""FastAPI localhost Web Companion backend for PVS-Open."""
+"""FastAPI Web Companion & Cloud Remote MCP backend for PVS-Open."""
 
 from __future__ import annotations
 
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -25,6 +28,7 @@ from pvs_open.analytics import (
 )
 from pvs_open.config import get_settings, mask_api_key, save_openfda_api_key
 from pvs_open.mcp_installer import inspect_mcp_clients, register_mcp_client
+from pvs_open.mcp_server import mcp as mcp_server
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 from pvs_open.storage import StudyStore
@@ -98,10 +102,39 @@ def create_app() -> FastAPI:
     store = StudyStore(settings.db_path, cache_ttl_seconds=settings.cache_ttl_seconds)
     client = OpenFDAClient(store=store, api_key=settings.openfda_api_key)
 
+    def _base_url() -> str:
+        return settings.public_url or f"http://{settings.host}:{settings.port}"
+
+    def _study_url(study_id: str) -> str:
+        return f"{_base_url()}/?study={study_id}"
+
+    # Build stateless Streamable HTTP MCP sub-app for remote cloud AI clients (Claude.ai, ChatGPT, Gemini CLI)
+    mcp_http_app: Any | None = None
+    if hasattr(mcp_server, "streamable_http_app"):
+        mcp_http_app = mcp_server.streamable_http_app(
+            streamable_http_path="/",
+            stateless_http=True,
+            json_response=True,
+        )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if mcp_http_app is not None and hasattr(mcp_server, "session_manager"):
+            async with mcp_server.session_manager.run():
+                yield
+        else:
+            yield
+
+    servers_meta = [{"url": settings.public_url}] if settings.public_url else None
     app = FastAPI(
-        title="PVS-Open Web Companion",
+        title="PVS-Open API & Visual Companion",
         version=__version__,
-        description="Lightweight localhost visual microscope for AI-native openFDA FAERS surveillance.",
+        description=(
+            "Public openFDA FAERS pharmacovigilance API and Scroll Animation Visual Companion. "
+            "Compatible with ChatGPT Custom GPT Actions (OpenAPI) and Remote MCP (/mcp)."
+        ),
+        servers=servers_meta,
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -112,11 +145,43 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Lightweight per-IP sliding-window rate limiter for public cloud deployments
+    if settings.rate_limit_per_min > 0:
+        hits: dict[str, deque[float]] = defaultdict(deque)
+
+        @app.middleware("http")
+        async def rate_limit_middleware(request: Request, call_next: Any) -> Any:
+            path = request.url.path
+            if path.startswith("/api/") or path.startswith("/mcp"):
+                ip = (
+                    (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+                    or (request.client.host if request.client else "unknown")
+                )
+                now = time.monotonic()
+                bucket = hits[ip]
+                while bucket and (now - bucket[0]) > 60.0:
+                    bucket.popleft()
+                if len(bucket) >= settings.rate_limit_per_min:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "Rate limit exceeded. Please wait a minute and try again."},
+                    )
+                bucket.append(now)
+            return await call_next(request)
+
+    if mcp_http_app is not None:
+        app.mount("/mcp", mcp_http_app)
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
+        base = _base_url()
         return {
             "status": "ok",
             "version": __version__,
+            "cloud_mode": settings.cloud_mode,
+            "public_url": settings.public_url,
+            "mcp_endpoint": f"{base}/mcp",
+            "openapi_url": f"{base}/openapi.json",
             "has_openfda_api_key": bool(settings.openfda_api_key),
             "public_data_notice": PUBLIC_DATA_NOTICE,
             "workspace": store.stats(),
@@ -194,10 +259,14 @@ def create_app() -> FastAPI:
 
     @app.get("/api/mcp/status")
     def api_mcp_status() -> dict[str, Any]:
-        return {"clients": inspect_mcp_clients(), "frozen": settings.frozen}
+        if settings.cloud_mode:
+            return {"clients": [], "frozen": settings.frozen, "cloud_mode": True, "mcp_endpoint": f"{_base_url()}/mcp"}
+        return {"clients": inspect_mcp_clients(), "frozen": settings.frozen, "cloud_mode": False, "mcp_endpoint": f"{_base_url()}/mcp"}
 
     @app.post("/api/mcp/register")
     def api_mcp_register(client_name: str = Query("antigravity", alias="client")) -> dict[str, Any]:
+        if settings.cloud_mode:
+            raise HTTPException(status_code=403, detail="Local MCP file registration is disabled in Cloud Mode.")
         try:
             return register_mcp_client(client_name)
         except ValueError as exc:
@@ -207,13 +276,18 @@ def create_app() -> FastAPI:
     def api_get_settings() -> dict[str, Any]:
         live = get_settings()
         return {
+            "cloud_mode": live.cloud_mode,
+            "mcp_endpoint": f"{_base_url()}/mcp",
+            "openapi_url": f"{_base_url()}/openapi.json",
             "has_openfda_api_key": bool(live.openfda_api_key),
-            "masked_key": mask_api_key(live.openfda_api_key),
-            "data_dir": str(live.data_dir),
+            "masked_key": None if live.cloud_mode else mask_api_key(live.openfda_api_key),
+            "data_dir": None if live.cloud_mode else str(live.data_dir),
         }
 
     @app.post("/api/settings/api-key")
     def api_set_api_key(req: ApiKeyUpdateRequest) -> dict[str, Any]:
+        if settings.cloud_mode:
+            raise HTTPException(status_code=403, detail="API key is managed by server environment variables in Cloud Mode.")
         res = save_openfda_api_key(settings.data_dir, req.api_key)
         live = get_settings()
         client.api_key = live.openfda_api_key
@@ -232,7 +306,7 @@ def create_app() -> FastAPI:
             summary=result["totals"],
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     @app.post("/api/explore/event")
     def api_explore_event(
@@ -249,7 +323,7 @@ def create_app() -> FastAPI:
             summary=result["totals"],
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     @app.post("/api/disproportionality")
     def api_disproportionality(req: DisproportionalityRequest) -> dict[str, Any]:
@@ -280,7 +354,7 @@ def create_app() -> FastAPI:
             summary=summary,
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     @app.post("/api/screen-signals")
     def api_screen_signals(req: ScreenSignalsRequest) -> dict[str, Any]:
@@ -301,7 +375,7 @@ def create_app() -> FastAPI:
             summary=result["totals"],
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     @app.post("/api/label-check")
     def api_label_check(req: LabelCheckRequest) -> dict[str, Any]:
@@ -327,7 +401,7 @@ def create_app() -> FastAPI:
             summary=result["comparison"],
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     @app.post("/api/cohort")
     def api_cohort(req: CohortRequest) -> dict[str, Any]:
@@ -355,7 +429,7 @@ def create_app() -> FastAPI:
             summary=summary,
             payload=result,
         )
-        return {**saved, "payload": result}
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
 
     # Serve built React SPA if available
     static_dir = settings.static_dir
