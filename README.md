@@ -9,8 +9,9 @@ Instead of digging through complex government dashboards or dense spreadsheets, 
 ## Start in 30 Seconds
 
 1. **Download** the latest release from [GitHub Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip it.
-2. **Open `PVS-Open.exe`** — your browser will open to the visual explorer automatically.
-3. **Connect your AI** — click **`✦ Explore / Connect`** in the top-right corner and select **Antigravity**, **Claude**, or **Cursor**.
+2. **Open `PVS-Open.exe`** — it starts silently in the background and opens the guided Welcome page in your browser.
+   > *First-time Windows note*: Because PVS-Open is a new independent open-source app without a paid commercial code-signing certificate yet, Windows SmartScreen may show a blue prompt (*"Windows protected your PC"*). Click **More info → Run anyway** (all source code in this repository is open and auditable).
+3. **Connect your AI** — scroll to **Step 1** on the Welcome page and click **Antigravity**, **Claude Desktop**, or **Cursor** once.
 
 That's it. Next time you open your AI assistant, you can start exploring right in chat.
 

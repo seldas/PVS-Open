@@ -6,6 +6,13 @@ type Mode = 'disprop' | 'compare' | 'screen' | 'explore' | 'cohort';
 
 const PVS_SPECIALIST_URL = 'https://github.com/seldas/PVS';
 
+const SAMPLE_PROMPTS = [
+  'Compare Lisinopril vs. Losartan for Angioedema',
+  'Show me the most reported side effects for Semaglutide in 2025',
+  'Check if Pancreatitis is on the FDA label for Semaglutide and calculate ROR',
+  'How many days after starting Semaglutide is Pancreatitis usually reported?',
+];
+
 const PRESETS = [
   { label: 'Lisinopril vs Losartan · Angioedema', mode: 'compare' as Mode, drug: 'LISINOPRIL', drugB: 'LOSARTAN', event: 'Angioedema' },
   { label: 'Semaglutide → Gastric Emptying', mode: 'disprop' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: 'Impaired gastric emptying' },
@@ -228,6 +235,7 @@ export default function App() {
   const [studies, setStudies] = useState<StudyMeta[]>([]);
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
   const [mcpToast, setMcpToast] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
   const [activeStudy, setActiveStudy] = useState<StudyDetail | null>(null);
   const [activeChapter, setActiveChapter] = useState(0);
   const [scrollPct, setScrollPct] = useState(0);
@@ -247,16 +255,20 @@ export default function App() {
     setHealth(h);
     setStudies(list.studies);
     setMcpClients(mcpInfo.clients);
-    const targetId = selectId || new URLSearchParams(window.location.search).get('study') || list.studies[0]?.id;
+    // Only auto-load a study when explicitly deep-linked (?study=...) or requested via selectId.
+    // Opening "/" directly (e.g. double-clicking PVS-Open.exe) always shows the Welcome onboarding flow.
+    const targetId = selectId || new URLSearchParams(window.location.search).get('study');
     if (targetId) {
       try {
         const detail = await api.getStudy(targetId);
         setActiveStudy(detail);
         setActiveChapter(0);
-        scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
       } catch {
-        // ignore missing
+        setActiveStudy(null);
       }
+    } else {
+      setActiveStudy(null);
+      setActiveChapter(0);
     }
   }
 
@@ -357,7 +369,7 @@ export default function App() {
   const touchStartYRef = useRef<number | null>(null);
 
   const chapterCount = !activeStudy
-    ? 1
+    ? 3
     : activeStudy.study_type === 'signal_screening'
       ? 1 + Math.min(6, (activeStudy.payload.signals || []).length)
       : activeStudy.study_type === 'temporal_diff'
@@ -414,10 +426,20 @@ export default function App() {
 
       {/* Minimal Floating Top HUD */}
       <div className="hud-top">
-        <div className="brand-pill">
+        <button
+          type="button"
+          className="brand-pill"
+          style={{ cursor: 'pointer' }}
+          onClick={() => {
+            setActiveStudy(null);
+            setActiveChapter(0);
+            window.history.replaceState(null, '', '/');
+          }}
+          title="Return to Welcome & Setup"
+        >
           <span className="brand-dot">PV</span>
           <span>PVS-Open</span>
-        </div>
+        </button>
         <div className="hud-actions">
           {canRerunDiff && (
             <button type="button" className="hud-btn" onClick={handleRerunDiff} title="Re-run against live openFDA & compare changes">
@@ -492,28 +514,126 @@ export default function App() {
             </div>
           </section>
         ) : !activeStudy ? (
-          <section className="screen state-current">
-            <div className="screen-inner">
-              <span className="pill-badge pill-cyan">Public openFDA Explorer</span>
-              <h1 className="display-title">One Pattern.<br />One Screen.</h1>
-              <p className="lead-line">
-                Explore public FDA spontaneous adverse event reports in a calm, scroll-driven visual story.
-              </p>
-              <div className="preset-grid" style={{ justifyContent: 'center' }}>
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className="chip-btn"
-                    onClick={() => runQuery(p.mode, p.drug, p.event, p.drugB)}
-                  >
-                    ✦ {p.label}
-                  </button>
-                ))}
-              </div>
-              <PublicDisclaimerFooter />
-            </div>
-          </section>
+          <>
+            {/* WELCOME SCREEN 1: Intro */}
+            <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+              {() => (
+                <>
+                  <span className="pill-badge pill-cyan">Welcome to PVS-Open</span>
+                  <h1 className="display-title">Ask Your AI.<br />Scroll the Story.</h1>
+                  <p className="lead-line">
+                    Explore public FDA drug safety reports through natural conversation and calm, one-glance visual screens.
+                  </p>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button type="button" className="hud-btn hud-btn-primary" onClick={() => jumpTo(1)}>
+                      Step 1: Connect Your AI ↓
+                    </button>
+                    {studies.length > 0 && (
+                      <button type="button" className="hud-btn" onClick={() => setModalOpen(true)}>
+                        Open Saved Studies ({studies.length})
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </ScrollScreen>
+
+            {/* WELCOME SCREEN 2: 1-Click MCP Registration */}
+            <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+              {() => (
+                <>
+                  <div className="kicker">Step 1 of 2 · Connect MCP</div>
+                  <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
+                    Link Your AI Assistant
+                  </h2>
+                  <p className="lead-line">
+                    Click once to connect PVS-Open to your desktop AI tool, then restart that app to enable live FDA queries.
+                  </p>
+                  <div className="trio-grid">
+                    {mcpClients.map((c) => (
+                      <button
+                        key={c.client}
+                        type="button"
+                        className="trio-card"
+                        style={{
+                          cursor: 'pointer',
+                          borderColor: c.registered ? '#10b981' : undefined,
+                          transition: 'transform 0.2s ease, border-color 0.2s ease',
+                        }}
+                        onClick={() => handleRegisterMcp(c.client)}
+                      >
+                        <div style={{ fontSize: 18, fontWeight: 700, textTransform: 'capitalize', color: 'var(--text)' }}>
+                          {c.client === 'claude' ? 'Claude Desktop' : c.client}
+                        </div>
+                        <div style={{ marginTop: 10 }}>
+                          <span className={`pill-badge ${c.registered ? 'pill-emerald' : 'pill-cyan'}`}>
+                            {c.registered ? '✓ Connected' : '+ Connect (1-Click)'}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  {mcpToast && (
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--indigo)' }}>{mcpToast}</div>
+                  )}
+                </>
+              )}
+            </ScrollScreen>
+
+            {/* WELCOME SCREEN 3: How to Use in AI Chat */}
+            <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter}>
+              {() => (
+                <>
+                  <div className="kicker">Step 2 of 2 · Start Asking</div>
+                  <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
+                    Try Asking in Chat
+                  </h2>
+                  <p className="lead-line">
+                    Copy any prompt below into Antigravity, Claude, or Cursor — every answer returns a direct link straight to its visual story.
+                  </p>
+                  <div className="bars-stage" style={{ gap: 10, padding: 18 }}>
+                    {SAMPLE_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="chip-btn"
+                        style={{
+                          textAlign: 'left',
+                          padding: '11px 14px',
+                          borderRadius: 12,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 12,
+                          fontSize: 13.5,
+                        }}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(prompt).catch(() => {});
+                          setCopiedPrompt(prompt);
+                          setTimeout(() => setCopiedPrompt(null), 2000);
+                        }}
+                      >
+                        <span>“{prompt}”</span>
+                        <span style={{ color: 'var(--indigo)', fontWeight: 600, flexShrink: 0 }}>
+                          {copiedPrompt === prompt ? 'Copied ✓' : 'Copy'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      className="hud-btn hud-btn-primary"
+                      onClick={() => runQuery('compare', 'LISINOPRIL', 'Angioedema', 'LOSARTAN')}
+                    >
+                      Or Run a Live Demo Here →
+                    </button>
+                  </div>
+                  <PublicDisclaimerFooter />
+                </>
+              )}
+            </ScrollScreen>
+          </>
         ) : (
           <>
             {/* 0) HEAD-TO-HEAD DRUG COMPARISON (VS) STORY */}

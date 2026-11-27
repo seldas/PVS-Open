@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import socket
 import sys
 import threading
@@ -15,15 +16,32 @@ from pvs_open.config import get_settings
 from pvs_open.mcp_installer import SUPPORTED_CLIENTS, register_mcp_client
 
 
+def _is_port_open(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.4)
+        return sock.connect_ex((host, port)) == 0
+
+
 def _pick_available_port(host: str, preferred_port: int) -> int:
     for port in range(preferred_port, preferred_port + 20):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            if sock.connect_ex((host, port)) != 0:
-                return port
+        if not _is_port_open(host, port):
+            return port
     return preferred_port
 
 
-def _open_browser_soon(url: str, delay: float = 1.0) -> None:
+def _hide_console_window_windows() -> None:
+    """Hide the empty Windows console window when double-clicked as a GUI launcher."""
+    if sys.platform != "win32":
+        return
+    try:
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+    except Exception:
+        pass
+
+
+def _open_browser_soon(url: str, delay: float = 0.9) -> None:
     def _runner() -> None:
         time.sleep(delay)
         webbrowser.open(url)
@@ -52,15 +70,22 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    # Default behavior when double-clicked (no subcommand): start local server & open browser
+    # Default behavior when double-clicked (no subcommand):
+    # 1) Hide the Windows console window so no black terminal stays open.
+    # 2) If already running on preferred port, simply open the browser Welcome page and exit.
+    # 3) Otherwise start the local server silently and open the Welcome page.
     if args.command is None:
+        _hide_console_window_windows()
+        if _is_port_open(settings.host, settings.port):
+            webbrowser.open(f"http://{settings.host}:{settings.port}/")
+            return 0
+
         port = _pick_available_port(settings.host, settings.port)
-        url = f"http://{settings.host}:{port}"
-        print(f"PVS-Open starting at {url} ...")
-        _open_browser_soon(url, delay=1.1)
+        url = f"http://{settings.host}:{port}/"
+        _open_browser_soon(url, delay=0.9)
         from pvs_open.web_api import app
 
-        uvicorn.run(app, host=settings.host, port=port, log_level="warning")
+        uvicorn.run(app, host=settings.host, port=port, log_level="error")
         return 0
 
     if args.command == "mcp":
@@ -71,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "serve":
         if args.open:
-            _open_browser_soon(f"http://{args.host}:{args.port}", delay=1.0)
+            _open_browser_soon(f"http://{args.host}:{args.port}/", delay=0.9)
         from pvs_open.web_api import app
 
         if args.reload:
