@@ -23,7 +23,7 @@ from pvs_open.analytics import (
     run_disproportionality,
     screen_drug_signals,
 )
-from pvs_open.config import get_settings
+from pvs_open.config import get_settings, mask_api_key, save_openfda_api_key
 from pvs_open.mcp_installer import inspect_mcp_clients, register_mcp_client
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
 from pvs_open.snapshot_html import export_study_to_snapshot_html
@@ -87,6 +87,10 @@ class CompareDrugsRequest(FilterPayload):
     drug_b: str
     event_pt: str
     include_label_check: bool = True
+
+
+class ApiKeyUpdateRequest(BaseModel):
+    api_key: str | None = None
 
 
 def create_app() -> FastAPI:
@@ -198,6 +202,22 @@ def create_app() -> FastAPI:
             return register_mcp_client(client_name)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/settings")
+    def api_get_settings() -> dict[str, Any]:
+        live = get_settings()
+        return {
+            "has_openfda_api_key": bool(live.openfda_api_key),
+            "masked_key": mask_api_key(live.openfda_api_key),
+            "data_dir": str(live.data_dir),
+        }
+
+    @app.post("/api/settings/api-key")
+    def api_set_api_key(req: ApiKeyUpdateRequest) -> dict[str, Any]:
+        res = save_openfda_api_key(settings.data_dir, req.api_key)
+        live = get_settings()
+        client.api_key = live.openfda_api_key
+        return res
 
     @app.post("/api/explore/drug")
     def api_explore_drug(req: ExploreDrugRequest) -> dict[str, Any]:

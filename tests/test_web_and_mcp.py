@@ -28,6 +28,15 @@ def test_fastapi_health_and_studies(monkeypatch, tmp_path) -> None:
     clients = {c["client"] for c in mcp_resp.json()["clients"]}
     assert {"antigravity", "claude", "cursor"}.issubset(clients)
 
+    save_key = client.post("/api/settings/api-key", json={"api_key": "testkey1234567890"})
+    assert save_key.status_code == 200
+    assert save_key.json()["has_openfda_api_key"] is True
+    assert save_key.json()["masked_key"] == "test••••7890"
+
+    clear_key = client.post("/api/settings/api-key", json={"api_key": ""})
+    assert clear_key.status_code == 200
+    assert clear_key.json()["has_openfda_api_key"] is False
+
 
 def test_mcp_tools_registered() -> None:
     if hasattr(mcp, "_tool_manager"):

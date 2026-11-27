@@ -56,7 +56,7 @@ PVS-Open uses the public **openFDA** database (FAERS spontaneous reports and FDA
 <summary><strong>For Developers: Run from Source & Optional API Key</strong></summary>
 
 ### Optional openFDA API Key
-If you run heavy daily queries, you can copy `.env.example` to `.env` and add a free key from [open.fda.gov](https://open.fda.gov/apis/authentication/) (`OPENFDA_API_KEY=...`) to raise the daily quota from 1,000 to 120,000 requests/day.
+If you run heavy daily queries, click **`⚙ Settings`** in the top-right corner of the web page and paste a free key from [open.fda.gov](https://open.fda.gov/apis/authentication/) to raise the daily quota from 1,000 to 120,000 requests/day (no `.env` editing required).
 
 ### Run from Source
 ```powershell

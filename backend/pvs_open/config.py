@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 def _load_dotenv(env_path: Path) -> None:
@@ -26,6 +28,41 @@ def _load_dotenv(env_path: Path) -> None:
 def is_frozen() -> bool:
     """Return True when running from a PyInstaller-packaged executable."""
     return bool(getattr(sys, "frozen", False))
+
+
+def _read_user_settings(data_dir: Path) -> dict[str, Any]:
+    path = data_dir / "settings.json"
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def save_openfda_api_key(data_dir: Path, api_key: str | None) -> dict[str, Any]:
+    """Persist or clear the user's openFDA API key in data_dir/settings.json."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / "settings.json"
+    cfg = _read_user_settings(data_dir)
+    cleaned = (api_key or "").strip()
+    if cleaned:
+        cfg["openfda_api_key"] = cleaned
+    else:
+        cfg.pop("openfda_api_key", None)
+    path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return {
+        "has_openfda_api_key": bool(cleaned),
+        "masked_key": mask_api_key(cleaned or None),
+    }
+
+
+def mask_api_key(api_key: str | None) -> str | None:
+    if not api_key:
+        return None
+    if len(api_key) <= 8:
+        return "****"
+    return f"{api_key[:4]}••••{api_key[-4:]}"
 
 
 @dataclass(frozen=True)
@@ -66,7 +103,12 @@ def get_settings() -> Settings:
     data_dir.mkdir(parents=True, exist_ok=True)
     exports_dir.mkdir(parents=True, exist_ok=True)
 
-    api_key = os.environ.get("OPENFDA_API_KEY", "").strip() or None
+    # User-saved key in settings.json takes priority over .env so Web UI changes take effect immediately
+    user_cfg = _read_user_settings(data_dir)
+    saved_key = str(user_cfg.get("openfda_api_key") or "").strip()
+    env_key = os.environ.get("OPENFDA_API_KEY", "").strip()
+    api_key = saved_key or env_key or None
+
     host = os.environ.get("PVS_OPEN_HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = int(os.environ.get("PVS_OPEN_PORT", "8788").strip() or "8788")
     cache_ttl = int(os.environ.get("PVS_OPEN_CACHE_TTL", "3600").strip() or "3600")

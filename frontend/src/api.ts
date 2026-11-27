@@ -27,6 +27,13 @@ export const api = {
       `/api/mcp/register?client=${encodeURIComponent(client)}`,
       { method: 'POST' },
     ),
+  getSettings: () =>
+    request<{ has_openfda_api_key: boolean; masked_key: string | null; data_dir: string }>('/api/settings'),
+  saveApiKey: (apiKey: string | null) =>
+    request<{ has_openfda_api_key: boolean; masked_key: string | null }>('/api/settings/api-key', {
+      method: 'POST',
+      body: JSON.stringify({ api_key: apiKey }),
+    }),
 
   exploreDrug: (body: Record<string, unknown>) =>
     request<StudyDetail>('/api/explore/drug', { method: 'POST', body: JSON.stringify(body) }),

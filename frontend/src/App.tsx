@@ -13,14 +13,6 @@ const SAMPLE_PROMPTS = [
   'How many days after starting Semaglutide is Pancreatitis usually reported?',
 ];
 
-const PRESETS = [
-  { label: 'Lisinopril vs Losartan · Angioedema', mode: 'compare' as Mode, drug: 'LISINOPRIL', drugB: 'LOSARTAN', event: 'Angioedema' },
-  { label: 'Semaglutide → Gastric Emptying', mode: 'disprop' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: 'Impaired gastric emptying' },
-  { label: 'Semaglutide → Pancreatitis', mode: 'disprop' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: 'Pancreatitis' },
-  { label: 'Semaglutide Top Patterns', mode: 'screen' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: '' },
-  { label: 'Abacavir Pulse', mode: 'explore' as Mode, drug: 'ABACAVIR', drugB: '', event: '' },
-];
-
 function useCountUp(target: number | null | undefined, active: boolean, duration = 900): number {
   const [val, setVal] = useState(0);
   useEffect(() => {
@@ -235,6 +227,12 @@ export default function App() {
   const [studies, setStudies] = useState<StudyMeta[]>([]);
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
   const [mcpToast, setMcpToast] = useState<string | null>(null);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [apiKeyStatus, setApiKeyStatus] = useState<{ hasKey: boolean; masked: string | null }>({
+    hasKey: false,
+    masked: null,
+  });
+  const [apiKeyToast, setApiKeyToast] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
   const [activeStudy, setActiveStudy] = useState<StudyDetail | null>(null);
   const [activeChapter, setActiveChapter] = useState(0);
@@ -243,18 +241,17 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [mode, setMode] = useState<Mode>('disprop');
-  const [drug, setDrug] = useState('LISINOPRIL');
-  const [drugB, setDrugB] = useState('LOSARTAN');
-  const [eventPt, setEventPt] = useState('Angioedema');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-
   async function refresh(selectId?: string) {
-    const [h, list, mcpInfo] = await Promise.all([api.health(), api.listStudies(), api.mcpStatus()]);
+    const [h, list, mcpInfo, cfg] = await Promise.all([
+      api.health(),
+      api.listStudies(),
+      api.mcpStatus(),
+      api.getSettings(),
+    ]);
     setHealth(h);
     setStudies(list.studies);
     setMcpClients(mcpInfo.clients);
+    setApiKeyStatus({ hasKey: cfg.has_openfda_api_key, masked: cfg.masked_key });
     // Only auto-load a study when explicitly deep-linked (?study=...) or requested via selectId.
     // Opening "/" directly (e.g. double-clicking PVS-Open.exe) always shows the Welcome onboarding flow.
     const targetId = selectId || new URLSearchParams(window.location.search).get('study');
@@ -283,13 +280,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  async function runQuery(m: Mode, d: string, ev: string, dB = drugB) {
+  async function runQuery(m: Mode, d: string, ev: string, dB = '') {
     setModalOpen(false);
     setLoading(true);
     setError(null);
     const filters = {
-      date_from: dateFrom || null,
-      date_to: dateTo || null,
+      date_from: null,
+      date_to: null,
       suspect_only: true,
       serious_only: false,
     };
@@ -334,6 +331,33 @@ export default function App() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSaveApiKey(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const res = await api.saveApiKey(apiKeyInput.trim() || null);
+      setApiKeyStatus({ hasKey: res.has_openfda_api_key, masked: res.masked_key });
+      setApiKeyInput('');
+      setApiKeyToast(
+        res.has_openfda_api_key
+          ? 'API key saved! Both the Web Companion and MCP tools now use 120,000 requests/day.'
+          : 'API key cleared (using default 1,000 requests/day quota).',
+      );
+    } catch (err) {
+      setApiKeyToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleClearApiKey() {
+    try {
+      const res = await api.saveApiKey(null);
+      setApiKeyStatus({ hasKey: res.has_openfda_api_key, masked: res.masked_key });
+      setApiKeyInput('');
+      setApiKeyToast('API key removed (using default 1,000 requests/day quota).');
+    } catch (err) {
+      setApiKeyToast(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -452,7 +476,7 @@ export default function App() {
             </a>
           )}
           <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
-            ✦ Explore / Connect ({health?.workspace.total_studies ?? 0})
+            ⚙ Settings & Library ({health?.workspace.total_studies ?? 0})
           </button>
         </div>
       </div>
@@ -830,7 +854,7 @@ export default function App() {
                           <button
                             type="button"
                             className="hud-btn hud-btn-primary"
-                            onClick={() => runQuery('cohort', activeStudy.drug || drug, activeStudy.event_pt || eventPt)}
+                            onClick={() => runQuery('cohort', activeStudy.drug || '', activeStudy.event_pt || '')}
                           >
                             Check Onset Timing →
                           </button>
@@ -970,7 +994,7 @@ export default function App() {
                           <button
                             type="button"
                             className="hud-btn"
-                            onClick={() => runQuery('disprop', activeStudy.drug || drug, s.event_pt)}
+                            onClick={() => runQuery('disprop', activeStudy.drug || '', s.event_pt)}
                           >
                             Inspect Label & Details →
                           </button>
@@ -1012,7 +1036,7 @@ export default function App() {
                           labelKey="term"
                           active={inView}
                           maxItems={5}
-                          onPick={(pt) => runQuery('disprop', activeStudy.drug || drug, pt)}
+                          onPick={(pt) => runQuery('disprop', activeStudy.drug || '', pt)}
                         />
                         <p className="lead-line" style={{ fontSize: 13 }}>Tap any bar to view its dedicated reporting story.</p>
                       </>
@@ -1039,7 +1063,7 @@ export default function App() {
                           type="button"
                           className="hud-btn hud-btn-primary"
                           style={{ marginTop: 8 }}
-                          onClick={() => runQuery('screen', activeStudy.drug || drug, '')}
+                          onClick={() => runQuery('screen', activeStudy.drug || '', '')}
                         >
                           Screen Top Patterns →
                         </button>
@@ -1120,90 +1144,64 @@ export default function App() {
         )}
       </div>
 
-      {/* Floating Search, History & 1-Click MCP Connect Modal */}
+      {/* Floating Settings, openFDA API Key, MCP Connect & Saved Studies Modal */}
       {modalOpen && (
         <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 16 }}>Explore Live openFDA</strong>
+              <strong style={{ fontSize: 16 }}>Settings & Library</strong>
               <button type="button" className="hud-btn" style={{ padding: '4px 10px' }} onClick={() => setModalOpen(false)}>
                 ✕
               </button>
             </div>
 
-            <div className="mode-row">
-              <button type="button" className={`mode-tab ${mode === 'compare' ? 'active' : ''}`} onClick={() => setMode('compare')}>
-                Compare (VS)
-              </button>
-              <button type="button" className={`mode-tab ${mode === 'disprop' ? 'active' : ''}`} onClick={() => setMode('disprop')}>
-                Single Event
-              </button>
-              <button type="button" className={`mode-tab ${mode === 'screen' ? 'active' : ''}`} onClick={() => setMode('screen')}>
-                Top Patterns
-              </button>
-              <button type="button" className={`mode-tab ${mode === 'explore' ? 'active' : ''}`} onClick={() => setMode('explore')}>
-                Drug Pulse
-              </button>
-              <button type="button" className={`mode-tab ${mode === 'cohort' ? 'active' : ''}`} onClick={() => setMode('cohort')}>
-                Onset Timing
-              </button>
+            {/* 1. Optional openFDA API Key */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                  openFDA API Key (Optional)
+                </span>
+                <span className={`pill-badge ${apiKeyStatus.hasKey ? 'pill-emerald' : 'pill-cyan'}`} style={{ padding: '3px 9px', fontSize: 11 }}>
+                  {apiKeyStatus.hasKey ? `✓ Saved (${apiKeyStatus.masked})` : 'Default Quota (1k/day)'}
+                </span>
+              </div>
+              <form onSubmit={handleSaveApiKey} style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="password"
+                  className="modal-input"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder="Paste free openFDA API key (raises quota to 120k/day)..."
+                />
+                <button type="submit" className="hud-btn hud-btn-primary" style={{ whiteSpace: 'nowrap' }}>
+                  Save
+                </button>
+                {apiKeyStatus.hasKey && (
+                  <button type="button" className="hud-btn" onClick={handleClearApiKey}>
+                    Clear
+                  </button>
+                )}
+              </form>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Get a free key at{' '}
+                <a
+                  href="https://open.fda.gov/apis/authentication/"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: 'var(--indigo)', fontWeight: 600 }}
+                >
+                  open.fda.gov/apis/authentication
+                </a>
+                . Stored locally and shared with your AI MCP tools automatically.
+              </div>
+              {apiKeyToast && (
+                <div style={{ fontSize: 12, color: 'var(--indigo)', fontWeight: 500 }}>{apiKeyToast}</div>
+              )}
             </div>
 
-            <form
-              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                runQuery(mode, drug, eventPt, drugB);
-              }}
-            >
-              <div style={mode === 'compare' ? { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } : undefined}>
-                <input
-                  className="modal-input"
-                  value={drug}
-                  onChange={(e) => setDrug(e.target.value)}
-                  placeholder={mode === 'compare' ? 'Drug A (e.g. LISINOPRIL)...' : 'Drug name (e.g. SEMAGLUTIDE)...'}
-                  required
-                />
-                {mode === 'compare' && (
-                  <input
-                    className="modal-input"
-                    value={drugB}
-                    onChange={(e) => setDrugB(e.target.value)}
-                    placeholder="Drug B (e.g. LOSARTAN)..."
-                    required
-                  />
-                )}
-              </div>
-              {(mode === 'disprop' || mode === 'compare' || mode === 'cohort') && (
-                <input
-                  className="modal-input"
-                  value={eventPt}
-                  onChange={(e) => setEventPt(e.target.value)}
-                  placeholder="Adverse event (e.g. Angioedema, Pancreatitis)..."
-                  required={mode === 'disprop' || mode === 'compare'}
-                />
-              )}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <input
-                  className="modal-input"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  placeholder="From (YYYY-MM-DD, optional)"
-                />
-                <input
-                  className="modal-input"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  placeholder="To (YYYY-MM-DD, optional)"
-                />
-              </div>
-              <button type="submit" className="hud-btn hud-btn-primary" style={{ justifyContent: 'center', padding: '12px' }}>
-                Launch Scroll Story →
-              </button>
-            </form>
-
+            {/* 2. 1-Click MCP Connection */}
             <div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
                 Connect Desktop AI Companion (1-Click MCP)
               </div>
               <div className="preset-grid">
@@ -1216,7 +1214,7 @@ export default function App() {
                     onClick={() => handleRegisterMcp(c.client)}
                   >
                     {c.registered ? '✓ ' : '+ '}
-                    {c.client.charAt(0).toUpperCase() + c.client.slice(1)}
+                    {c.client === 'claude' ? 'Claude Desktop' : c.client.charAt(0).toUpperCase() + c.client.slice(1)}
                   </button>
                 ))}
               </div>
@@ -1225,20 +1223,25 @@ export default function App() {
               )}
             </div>
 
-            {studies.length > 0 && (
-              <div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
-                  Saved Studies ({studies.length})
-                </div>
-                <div className="preset-grid">
-                  {studies.slice(0, 8).map((st) => (
+            {/* 3. Saved Studies History */}
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
+                Saved Studies ({studies.length})
+              </div>
+              {studies.length > 0 ? (
+                <div className="preset-grid" style={{ maxHeight: 190, overflowY: 'auto' }}>
+                  {studies.slice(0, 20).map((st) => (
                     <button key={st.id} type="button" className="chip-btn" onClick={() => openStudy(st.id)}>
                       {st.title}
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                  No saved studies yet. Ask your AI assistant about any drug to create your first visual story.
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
