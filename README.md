@@ -12,6 +12,7 @@ Instead of digging through complex government dashboards or dense spreadsheets, 
 2. **Open `PVS-Open.exe`** — it starts silently in the background and opens the guided Welcome page in your browser.
    > *First-time Windows note*: Because PVS-Open is a new independent open-source app without a paid commercial code-signing certificate yet, Windows SmartScreen may show a blue prompt (*"Windows protected your PC"*). Click **More info → Run anyway** (all source code in this repository is open and auditable).
 3. **Connect your AI** — scroll to **Step 1** on the Welcome page and click **Antigravity**, **Claude Desktop**, or **Cursor** once.
+4. *(Optional)* **Raise your daily query limit** — click **`⚙ Settings & Library`** in the top-right corner anytime to paste a free API key from [open.fda.gov](https://open.fda.gov/apis/authentication/) (raises daily quota from 1,000 to 120,000 requests/day).
 
 That's it. Next time you open your AI assistant, you can start exploring right in chat.
 
@@ -53,10 +54,7 @@ PVS-Open uses the public **openFDA** database (FAERS spontaneous reports and FDA
 ---
 
 <details>
-<summary><strong>For Developers: Run from Source & Optional API Key</strong></summary>
-
-### Optional openFDA API Key
-If you run heavy daily queries, click **`⚙ Settings`** in the top-right corner of the web page and paste a free key from [open.fda.gov](https://open.fda.gov/apis/authentication/) to raise the daily quota from 1,000 to 120,000 requests/day (no `.env` editing required).
+<summary><strong>For Developers: Run from Source</strong></summary>
 
 ### Run from Source
 ```powershell
