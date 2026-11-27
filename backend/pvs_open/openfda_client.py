@@ -1,0 +1,352 @@
+"""openFDA FAERS (drug/event) and SPL Labeling (drug/label) HTTP client with caching and query builders."""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from pvs_open.storage import StudyStore
+
+OPENFDA_EVENT_URL = "https://api.fda.gov/drug/event.json"
+OPENFDA_LABEL_URL = "https://api.fda.gov/drug/label.json"
+
+PUBLIC_DATA_NOTICE = (
+    "Informational public data only — not medical advice. Public openFDA FAERS reports are "
+    "spontaneous, exclude clinical narratives, cannot establish drug-event causation, and do not "
+    "measure true incidence rates. For specialist regulatory pharmacovigilance, use PVS."
+)
+
+# OpenFDA E2B R2 code maps
+SEX_MAP = {"0": "Unknown", "1": "Male", "2": "Female"}
+AGE_GROUP_MAP = {
+    "1": "Neonate",
+    "2": "Infant",
+    "3": "Child",
+    "4": "Adolescent",
+    "5": "Adult",
+    "6": "Elderly",
+}
+DRUG_ROLE_MAP = {
+    "1": "Suspect",
+    "2": "Concomitant",
+    "3": "Interacting",
+}
+ACTION_DRUG_MAP = {
+    "1": "Drug withdrawn",
+    "2": "Dose reduced",
+    "3": "Dose increased",
+    "4": "Dose not changed",
+    "5": "Unknown",
+    "6": "Not applicable",
+}
+RECHALLENGE_MAP = {
+    "1": "Positive rechallenge (recurred)",
+    "2": "Negative rechallenge (did not recur)",
+    "3": "Unknown / Not applicable",
+}
+OUTCOME_MAP = {
+    "1": "Recovered/resolved",
+    "2": "Recovering/resolving",
+    "3": "Not recovered/not resolved",
+    "4": "Recovered/resolved with sequelae",
+    "5": "Fatal",
+    "6": "Unknown",
+}
+QUALIFICATION_MAP = {
+    "1": "Physician",
+    "2": "Pharmacist",
+    "3": "Other Health Professional",
+    "4": "Lawyer",
+    "5": "Consumer / Non-HP",
+}
+
+
+def sanitize_term(term: str) -> str:
+    """Remove characters that break openFDA quoted search clauses."""
+    return re.sub(r'["\\]', "", term).strip()
+
+
+def normalize_date_bound(date_str: str | None, is_end: bool = False) -> str | None:
+    """Normalize YYYY, YYYY-MM, or YYYY-MM-DD into openFDA YYYYMMDD format."""
+    if not date_str:
+        return None
+    digits = re.sub(r"[^0-9]", "", date_str.strip())
+    if len(digits) == 4:
+        return f"{digits}1231" if is_end else f"{digits}0101"
+    if len(digits) == 6:
+        return f"{digits}31" if is_end else f"{digits}01"
+    if len(digits) >= 8:
+        return digits[:8]
+    return None
+
+
+@dataclass
+class QueryFilter:
+    """Structured filters applied consistently across openFDA search and 2x2 counts."""
+
+    date_from: str | None = None
+    date_to: str | None = None
+    serious_only: bool = False
+    suspect_only: bool = False
+    sex: str | None = None  # "1" (Male) or "2" (Female) or "male"/"female"
+    age_group: str | None = None  # "1".."6"
+    country: str | None = None  # ISO-2 country code e.g. "US"
+    reporter_qualification: str | None = None  # "1".."5"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "date_from": self.date_from,
+            "date_to": self.date_to,
+            "serious_only": self.serious_only,
+            "suspect_only": self.suspect_only,
+            "sex": self.sex,
+            "age_group": self.age_group,
+            "country": self.country,
+            "reporter_qualification": self.reporter_qualification,
+        }
+
+
+def build_drug_clause(drug: str, suspect_only: bool = False) -> str:
+    """Build an openFDA search clause matching a drug across generic, substance, brand, and medicinalproduct."""
+    clean = sanitize_term(drug).upper()
+    encoded = quote(clean, safe=" -/")
+    name_clause = (
+        f'(patient.drug.openfda.generic_name.exact:"{encoded}"'
+        f'+patient.drug.openfda.substance_name.exact:"{encoded}"'
+        f'+patient.drug.openfda.brand_name.exact:"{encoded}"'
+        f'+patient.drug.medicinalproduct:"{encoded}")'
+    )
+    if suspect_only:
+        return f"({name_clause}+AND+patient.drug.drugcharacterization:1)"
+    return name_clause
+
+
+def build_event_clause(event_pt: str) -> str:
+    """Build an openFDA search clause matching an exact MedDRA Preferred Term."""
+    clean = sanitize_term(event_pt)
+    encoded = quote(clean, safe=" -/(),")
+    return f'patient.reaction.reactionmeddrapt.exact:"{encoded}"'
+
+
+def build_filter_clauses(qf: QueryFilter | None) -> list[str]:
+    """Build openFDA search clauses for date range, seriousness, demographics, and geography."""
+    if qf is None:
+        return []
+    clauses: list[str] = []
+
+    d_from = normalize_date_bound(qf.date_from, is_end=False)
+    d_to = normalize_date_bound(qf.date_to, is_end=True)
+    if d_from or d_to:
+        lo = d_from or "20040101"
+        hi = d_to or "20991231"
+        clauses.append(f"receivedate:[{lo}+TO+{hi}]")
+
+    if qf.serious_only:
+        clauses.append("serious:1")
+
+    if qf.sex:
+        sx = qf.sex.strip().lower()
+        if sx in {"1", "m", "male"}:
+            clauses.append("patient.patientsex:1")
+        elif sx in {"2", "f", "female"}:
+            clauses.append("patient.patientsex:2")
+
+    if qf.age_group:
+        ag = qf.age_group.strip()
+        if ag in AGE_GROUP_MAP:
+            clauses.append(f"patient.patientagegroup:{ag}")
+
+    if qf.country:
+        cc = sanitize_term(qf.country).upper()
+        if cc:
+            clauses.append(f'occurcountry:"{quote(cc, safe="")}"')
+
+    if qf.reporter_qualification:
+        rq = qf.reporter_qualification.strip()
+        if rq in QUALIFICATION_MAP:
+            clauses.append(f"primarysource.qualification:{rq}")
+
+    return clauses
+
+
+def combine_clauses(clauses: list[str]) -> str:
+    """Join non-empty search clauses with openFDA +AND+ operator."""
+    valid = [c for c in clauses if c]
+    return "+AND+".join(valid)
+
+
+class OpenFDAClient:
+    """Resilient openFDA HTTP client with SQLite response caching and retry backoff."""
+
+    def __init__(
+        self,
+        store: StudyStore | None = None,
+        api_key: str | None = None,
+        timeout: float = 20.0,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self.store = store
+        self.api_key = api_key
+        self.timeout = timeout
+        self._external_client = http_client
+
+    def _build_url(
+        self,
+        base_url: str,
+        search: str | None = None,
+        count: str | None = None,
+        limit: int | None = None,
+        skip: int | None = None,
+        include_key: bool = True,
+    ) -> str:
+        params: list[str] = []
+        if include_key and self.api_key:
+            params.append(f"api_key={quote(self.api_key, safe='')}")
+        if search:
+            params.append(f"search={search}")
+        if count:
+            params.append(f"count={count}")
+        if limit is not None:
+            params.append(f"limit={limit}")
+        if skip is not None and skip > 0:
+            params.append(f"skip={skip}")
+        if not params:
+            return base_url
+        return f"{base_url}?{'&'.join(params)}"
+
+    def _request_json(
+        self,
+        base_url: str,
+        search: str | None = None,
+        count: str | None = None,
+        limit: int | None = None,
+        skip: int | None = None,
+        use_cache: bool = True,
+    ) -> dict[str, Any]:
+        cache_sig = self._build_url(
+            base_url, search=search, count=count, limit=limit, skip=skip, include_key=False
+        )
+        if use_cache and self.store is not None:
+            cached = self.store.get_cached(base_url, cache_sig)
+            if cached is not None:
+                return cached
+
+        url = self._build_url(
+            base_url, search=search, count=count, limit=limit, skip=skip, include_key=True
+        )
+        headers = {"User-Agent": "PVS-Open/0.1.0 (AI-Native Pharmacovigilance Surveillance)"}
+
+        client = self._external_client or httpx.Client(timeout=self.timeout)
+        close_after = self._external_client is None
+        try:
+            last_error: Exception | None = None
+            for attempt in range(3):
+                try:
+                    resp = client.get(url, headers=headers)
+                    if resp.status_code == 404:
+                        empty_payload: dict[str, Any] = {
+                            "meta": {"results": {"total": 0}},
+                            "results": [],
+                        }
+                        if use_cache and self.store is not None:
+                            self.store.set_cached(base_url, cache_sig, empty_payload)
+                        return empty_payload
+                    if resp.status_code == 429 or resp.status_code >= 500:
+                        time.sleep(0.6 * (attempt + 1))
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    if use_cache and self.store is not None:
+                        self.store.set_cached(base_url, cache_sig, data)
+                    return data
+                except httpx.HTTPError as exc:
+                    last_error = exc
+                    time.sleep(0.5 * (attempt + 1))
+            raise RuntimeError(f"openFDA request failed after retries: {last_error}")
+        finally:
+            if close_after:
+                client.close()
+
+    def count_total(self, search: str | None = None, use_cache: bool = True) -> int:
+        """Return total matching FAERS report count for a search expression."""
+        data = self._request_json(OPENFDA_EVENT_URL, search=search, limit=1, use_cache=use_cache)
+        return int(data.get("meta", {}).get("results", {}).get("total", 0))
+
+    def count_field(
+        self,
+        count_field: str,
+        search: str | None = None,
+        limit: int | None = 25,
+    ) -> list[dict[str, Any]]:
+        """Execute an openFDA count= aggregation and return [{term, count}, ...]."""
+        effective_limit = None if (limit is None or count_field == "receivedate") else min(max(1, limit), 1000)
+        data = self._request_json(
+            OPENFDA_EVENT_URL,
+            search=search,
+            count=count_field,
+            limit=effective_limit,
+        )
+        results = data.get("results", [])
+        return [
+            {
+                "term": item.get("term", item.get("time", "")),
+                "count": int(item.get("count", 0)),
+            }
+            for item in results
+        ]
+
+    def fetch_events(
+        self,
+        search: str,
+        max_records: int = 100,
+    ) -> dict[str, Any]:
+        """Fetch structured FAERS case records (paginating in chunks of 100 up to max_records)."""
+        capped = min(max(1, max_records), 1000)
+        all_results: list[dict[str, Any]] = []
+        total = 0
+        skip = 0
+
+        while len(all_results) < capped:
+            batch_limit = min(100, capped - len(all_results))
+            data = self._request_json(
+                OPENFDA_EVENT_URL,
+                search=search,
+                limit=batch_limit,
+                skip=skip,
+            )
+            total = int(data.get("meta", {}).get("results", {}).get("total", 0))
+            batch = data.get("results", [])
+            if not batch:
+                break
+            all_results.extend(batch)
+            skip += len(batch)
+            if len(all_results) >= total or len(batch) < batch_limit:
+                break
+
+        return {
+            "total": total,
+            "fetched": len(all_results),
+            "results": all_results,
+            "query": search,
+        }
+
+    def fetch_drug_labels(self, drug: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Fetch SPL drug label records from openFDA drug/label endpoint."""
+        clean = sanitize_term(drug).upper()
+        encoded = quote(clean, safe=" -/")
+        search = (
+            f'openfda.generic_name.exact:"{encoded}"'
+            f'+openfda.substance_name.exact:"{encoded}"'
+            f'+openfda.brand_name.exact:"{encoded}"'
+        )
+        data = self._request_json(
+            OPENFDA_LABEL_URL,
+            search=search,
+            limit=min(max(1, limit), 10),
+        )
+        return data.get("results", [])

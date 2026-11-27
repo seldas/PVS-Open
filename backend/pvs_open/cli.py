@@ -1,0 +1,92 @@
+"""CLI and double-click launcher entrypoints for PVS-Open."""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+import uvicorn
+
+from pvs_open.config import get_settings
+from pvs_open.mcp_installer import SUPPORTED_CLIENTS, register_mcp_client
+
+
+def _pick_available_port(host: str, preferred_port: int) -> int:
+    for port in range(preferred_port, preferred_port + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex((host, port)) != 0:
+                return port
+    return preferred_port
+
+
+def _open_browser_soon(url: str, delay: float = 1.0) -> None:
+    def _runner() -> None:
+        time.sleep(delay)
+        webbrowser.open(url)
+
+    threading.Thread(target=_runner, daemon=True).start()
+
+
+def main(argv: list[str] | None = None) -> int:
+    settings = get_settings()
+    parser = argparse.ArgumentParser(
+        prog="pvs-open",
+        description="PVS-Open: AI-Native openFDA FAERS Public Explorer",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("mcp", help="Run the MCP server over stdio")
+
+    serve_p = sub.add_parser("serve", help="Run the localhost Web Companion server")
+    serve_p.add_argument("--host", default=settings.host)
+    serve_p.add_argument("--port", type=int, default=settings.port)
+    serve_p.add_argument("--open", action="store_true", help="Open the browser automatically")
+    serve_p.add_argument("--reload", action="store_true")
+
+    reg_p = sub.add_parser("register-mcp", help="Register PVS-Open MCP server in a desktop AI client")
+    reg_p.add_argument("--client", choices=list(SUPPORTED_CLIENTS), default="antigravity")
+
+    args = parser.parse_args(argv)
+
+    # Default behavior when double-clicked (no subcommand): start local server & open browser
+    if args.command is None:
+        port = _pick_available_port(settings.host, settings.port)
+        url = f"http://{settings.host}:{port}"
+        print(f"PVS-Open starting at {url} ...")
+        _open_browser_soon(url, delay=1.1)
+        from pvs_open.web_api import app
+
+        uvicorn.run(app, host=settings.host, port=port, log_level="warning")
+        return 0
+
+    if args.command == "mcp":
+        from pvs_open.mcp_server import run_mcp_server
+
+        run_mcp_server()
+        return 0
+
+    if args.command == "serve":
+        if args.open:
+            _open_browser_soon(f"http://{args.host}:{args.port}", delay=1.0)
+        from pvs_open.web_api import app
+
+        if args.reload:
+            uvicorn.run("pvs_open.web_api:app", host=args.host, port=args.port, reload=True, log_level="info")
+        else:
+            uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+        return 0
+
+    if args.command == "register-mcp":
+        res = register_mcp_client(args.client)
+        print(f"Registered 'pvs-open' for {res['client']} at {res['config_path']}")
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

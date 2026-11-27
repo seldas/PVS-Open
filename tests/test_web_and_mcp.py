@@ -1,0 +1,55 @@
+"""Integration smoke tests for FastAPI Web Companion and FastMCP tool definitions."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from pvs_open.mcp_server import mcp
+from pvs_open.web_api import create_app
+
+
+def test_fastapi_health_and_studies(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("PVS_OPEN_DATA_DIR", str(tmp_path))
+    app = create_app()
+    client = TestClient(app)
+
+    resp = client.get("/api/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert "narrative" in body["public_data_notice"].lower()
+
+    list_resp = client.get("/api/studies")
+    assert list_resp.status_code == 200
+    assert list_resp.json()["studies"] == []
+
+    mcp_resp = client.get("/api/mcp/status")
+    assert mcp_resp.status_code == 200
+    clients = {c["client"] for c in mcp_resp.json()["clients"]}
+    assert {"antigravity", "claude", "cursor"}.issubset(clients)
+
+
+def test_mcp_tools_registered() -> None:
+    if hasattr(mcp, "_tool_manager"):
+        tool_names = {t.name for t in mcp._tool_manager.list_tools()}
+    else:
+        import asyncio
+
+        tools = asyncio.run(mcp.list_tools())
+        tool_names = {t.name for t in tools}
+    expected = {
+        "openfda_workspace_status",
+        "openfda_explore_drug",
+        "openfda_explore_event",
+        "openfda_disproportionality",
+        "openfda_screen_signals",
+        "openfda_check_label",
+        "openfda_analyze_cohort",
+        "openfda_list_studies",
+        "openfda_get_study",
+        "openfda_export_study",
+        "openfda_rerun_diff",
+        "openfda_compare_drugs",
+        "openfda_open_dashboard",
+    }
+    assert expected.issubset(tool_names)

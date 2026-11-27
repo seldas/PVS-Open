@@ -1,0 +1,1127 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { api } from './api';
+import { HealthInfo, McpClientStatus, StudyDetail, StudyMeta } from './types';
+
+type Mode = 'disprop' | 'compare' | 'screen' | 'explore' | 'cohort';
+
+const PVS_SPECIALIST_URL = 'https://github.com/seldas/PVS';
+
+const PRESETS = [
+  { label: 'Lisinopril vs Losartan · Angioedema', mode: 'compare' as Mode, drug: 'LISINOPRIL', drugB: 'LOSARTAN', event: 'Angioedema' },
+  { label: 'Semaglutide → Gastric Emptying', mode: 'disprop' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: 'Impaired gastric emptying' },
+  { label: 'Semaglutide → Pancreatitis', mode: 'disprop' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: 'Pancreatitis' },
+  { label: 'Semaglutide Top Patterns', mode: 'screen' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: '' },
+  { label: 'Abacavir Pulse', mode: 'explore' as Mode, drug: 'ABACAVIR', drugB: '', event: '' },
+];
+
+function useCountUp(target: number | null | undefined, active: boolean, duration = 900): number {
+  const [val, setVal] = useState(0);
+  useEffect(() => {
+    if (!active || target == null || Number.isNaN(target)) {
+      setVal(0);
+      return;
+    }
+    let start: number | null = null;
+    let raf = 0;
+    const step = (ts: number) => {
+      if (start === null) start = ts;
+      const p = Math.min(1, (ts - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setVal(target * eased);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, active, duration]);
+  return val;
+}
+
+function ScrollScreen({
+  id,
+  index,
+  activeChapter,
+  showNextCue,
+  onNext,
+  children,
+}: {
+  id: string;
+  index: number;
+  activeChapter: number;
+  onVisible?: (idx: number) => void;
+  showNextCue?: boolean;
+  onNext?: () => void;
+  children: (inView: boolean) => React.ReactNode;
+}) {
+  const isCurrent = index === activeChapter;
+  const stateClass =
+    index < activeChapter ? 'state-past' : index > activeChapter ? 'state-future' : 'state-current';
+
+  return (
+    <section id={id} className={`screen ${stateClass}`} aria-hidden={!isCurrent}>
+      <div className="screen-inner">{children(isCurrent)}</div>
+      {showNextCue && onNext && isCurrent && (
+        <button type="button" className="scroll-cue" onClick={onNext}>
+          <span>Scroll</span>
+          <span>↓</span>
+        </button>
+      )}
+    </section>
+  );
+}
+
+function SignalRing({
+  ror,
+  ic025,
+  strength,
+  active,
+}: {
+  ror: number | null | undefined;
+  ic025: number | null | undefined;
+  strength?: string;
+  active: boolean;
+}) {
+  const animRor = useCountUp(ror ?? 0, active, 950);
+  const radius = 104;
+  const circ = 2 * Math.PI * radius;
+  const fillRatio =
+    ic025 != null && ic025 > 0
+      ? Math.min(1, Math.max(0.2, ic025 / 4.5))
+      : ror && ror > 1
+        ? Math.min(0.65, Math.log2(ror) / 6)
+        : 0.1;
+  const offset = circ * (1 - (active ? fillRatio : 0));
+  const stroke =
+    strength === 'Strong' ? 'url(#ringStrong)' : strength === 'Moderate' ? 'url(#ringMod)' : 'url(#ringSafe)';
+
+  return (
+    <div className="ring-stage">
+      <svg width="260" height="260" viewBox="0 0 260 260">
+        <defs>
+          <linearGradient id="ringStrong" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#f43f5e" />
+            <stop offset="55%" stopColor="#ec4899" />
+            <stop offset="100%" stopColor="#a855f7" />
+          </linearGradient>
+          <linearGradient id="ringMod" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#fbbf24" />
+            <stop offset="100%" stopColor="#f97316" />
+          </linearGradient>
+          <linearGradient id="ringSafe" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#0ea5e9" />
+            <stop offset="100%" stopColor="#10b981" />
+          </linearGradient>
+        </defs>
+        <circle cx="130" cy="130" r={radius} fill="none" stroke="rgba(15,23,42,0.07)" strokeWidth="16" />
+        <circle
+          className="ring-arc"
+          cx="130"
+          cy="130"
+          r={radius}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="16"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          transform="rotate(-90 130 130)"
+        />
+      </svg>
+      <div className="ring-center">
+        <div className="ring-value">{ror != null ? `${animRor.toFixed(animRor >= 10 ? 1 : 2)}x` : '—'}</div>
+        <div className="ring-sub">Reporting Ratio</div>
+      </div>
+    </div>
+  );
+}
+
+/* Conservative, public-safe badges */
+function StrengthBadge({ strength }: { strength?: string }) {
+  if (strength === 'Strong') return <span className="pill-badge pill-rose">Elevated Reporting Pattern</span>;
+  if (strength === 'Moderate') return <span className="pill-badge pill-amber">Moderately Elevated Pattern</span>;
+  return <span className="pill-badge pill-emerald">Within Background Range</span>;
+}
+
+function LabelBadge({ status }: { status?: string | null }) {
+  if (!status || status === 'NOT_CHECKED') return null;
+  if (status === 'UNLABELED') return <span className="pill-badge pill-rose">Not Matched in Label Text</span>;
+  if (status === 'BOXED_WARNING') return <span className="pill-badge pill-amber">Boxed Warning in Label</span>;
+  if (status.startsWith('LABELED')) return <span className="pill-badge pill-emerald">Mentioned in FDA Label</span>;
+  return null;
+}
+
+function ScrollBars({
+  items,
+  labelKey,
+  active,
+  maxItems = 5,
+  onPick,
+}: {
+  items: Array<Record<string, any>>;
+  labelKey: string;
+  active: boolean;
+  maxItems?: number;
+  onPick?: (name: string) => void;
+}) {
+  const sliced = items.slice(0, maxItems);
+  const maxVal = Math.max(1, ...sliced.map((x) => Number(x.count || 0)));
+
+  return (
+    <div className="bars-stage">
+      {sliced.map((row, i) => {
+        const label = String(row[labelKey]);
+        const count = Number(row.count || 0);
+        const pct = Math.max(5, Math.round((count / maxVal) * 100));
+        return (
+          <div
+            key={`${label}-${i}`}
+            className={`bar-row ${onPick ? 'clickable' : ''}`}
+            onClick={() => onPick?.(label)}
+          >
+            <div className="bar-head">
+              <span>{label}</span>
+              <span style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
+                {count.toLocaleString()}
+              </span>
+            </div>
+            <div className="bar-track">
+              <div className="bar-fill" style={{ width: active ? `${pct}%` : '0%' }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function GiantNumber({ value, suffix = '', active }: { value: number | null | undefined; suffix?: string; active: boolean }) {
+  const anim = useCountUp(value ?? 0, active, 900);
+  if (value == null) return <div className="display-giant">—</div>;
+  return (
+    <div className="display-giant">
+      {Math.round(anim).toLocaleString()}
+      {suffix}
+    </div>
+  );
+}
+
+function CountNum({ value, active }: { value: number | null | undefined; active: boolean }) {
+  const anim = useCountUp(value ?? 0, active, 850);
+  return <>{value != null ? Math.round(anim).toLocaleString() : '—'}</>;
+}
+
+function PublicDisclaimerFooter() {
+  return (
+    <p style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 560, margin: '8px 0 0' }}>
+      Informational public openFDA FAERS data — spontaneous reports do not establish causation or incidence rate and are
+      not medical advice. Need specialist regulatory review?{' '}
+      <a href={PVS_SPECIALIST_URL} target="_blank" rel="noreferrer" style={{ color: 'var(--indigo)', fontWeight: 600 }}>
+        Explore PVS
+      </a>
+      .
+    </p>
+  );
+}
+
+export default function App() {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [studies, setStudies] = useState<StudyMeta[]>([]);
+  const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
+  const [mcpToast, setMcpToast] = useState<string | null>(null);
+  const [activeStudy, setActiveStudy] = useState<StudyDetail | null>(null);
+  const [activeChapter, setActiveChapter] = useState(0);
+  const [scrollPct, setScrollPct] = useState(0);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [mode, setMode] = useState<Mode>('disprop');
+  const [drug, setDrug] = useState('LISINOPRIL');
+  const [drugB, setDrugB] = useState('LOSARTAN');
+  const [eventPt, setEventPt] = useState('Angioedema');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  async function refresh(selectId?: string) {
+    const [h, list, mcpInfo] = await Promise.all([api.health(), api.listStudies(), api.mcpStatus()]);
+    setHealth(h);
+    setStudies(list.studies);
+    setMcpClients(mcpInfo.clients);
+    const targetId = selectId || new URLSearchParams(window.location.search).get('study') || list.studies[0]?.id;
+    if (targetId) {
+      try {
+        const detail = await api.getStudy(targetId);
+        setActiveStudy(detail);
+        setActiveChapter(0);
+        scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+      } catch {
+        // ignore missing
+      }
+    }
+  }
+
+  useEffect(() => {
+    refresh().catch((e) => setError(String(e)));
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        api.listStudies().then((list) => setStudies(list.studies)).catch(() => {});
+        api.health().then((h) => setHealth(h)).catch(() => {});
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  async function runQuery(m: Mode, d: string, ev: string, dB = drugB) {
+    setModalOpen(false);
+    setLoading(true);
+    setError(null);
+    const filters = {
+      date_from: dateFrom || null,
+      date_to: dateTo || null,
+      suspect_only: true,
+      serious_only: false,
+    };
+
+    try {
+      let detail: StudyDetail;
+      if (m === 'compare') {
+        detail = await api.compareDrugs({ drug_a: d, drug_b: dB, event_pt: ev, ...filters, include_label_check: true });
+      } else if (m === 'disprop') {
+        detail = await api.disproportionality({ drug: d, event_pt: ev, ...filters, include_label_check: true });
+      } else if (m === 'screen') {
+        detail = await api.screenSignals({ drug: d, ...filters, top_n: 6, check_labels: true });
+      } else if (m === 'explore') {
+        detail = await api.exploreDrug({ drug: d, ...filters, top_n: 8 });
+      } else {
+        detail = await api.cohort({ drug: d, event_pt: ev || null, ...filters, max_cases: 120 });
+      }
+      setActiveStudy(detail);
+      setActiveChapter(0);
+      window.history.replaceState(null, '', `/?study=${encodeURIComponent(detail.id)}`);
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+      await refresh(detail.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRerunDiff() {
+    if (!activeStudy) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const diffStudy = await api.rerunDiff(activeStudy.id);
+      setActiveStudy(diffStudy);
+      setActiveChapter(0);
+      window.history.replaceState(null, '', `/?study=${encodeURIComponent(diffStudy.id)}`);
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+      await refresh(diffStudy.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRegisterMcp(clientName: string) {
+    try {
+      const res = await api.registerMcp(clientName);
+      setMcpToast(`Connected to ${res.client}! Restart ${res.client} to activate openFDA tools.`);
+      const mcpInfo = await api.mcpStatus();
+      setMcpClients(mcpInfo.clients);
+    } catch (err) {
+      setMcpToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function openStudy(id: string) {
+    setModalOpen(false);
+    setLoading(true);
+    setError(null);
+    try {
+      const detail = await api.getStudy(id);
+      setActiveStudy(detail);
+      setActiveChapter(0);
+      window.history.replaceState(null, '', `/?study=${encodeURIComponent(id)}`);
+      scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const wheelLockRef = useRef<number>(0);
+  const touchStartYRef = useRef<number | null>(null);
+
+  const chapterCount = !activeStudy
+    ? 1
+    : activeStudy.study_type === 'signal_screening'
+      ? 1 + Math.min(6, (activeStudy.payload.signals || []).length)
+      : activeStudy.study_type === 'temporal_diff'
+        ? 3
+        : 4;
+
+  function jumpTo(idx: number) {
+    const clamped = Math.max(0, Math.min(chapterCount - 1, idx));
+    setActiveChapter(clamped);
+    setScrollPct(chapterCount <= 1 ? 100 : Math.round((clamped / (chapterCount - 1)) * 100));
+  }
+
+  useEffect(() => {
+    setScrollPct(chapterCount <= 1 ? 100 : Math.round((activeChapter / (chapterCount - 1)) * 100));
+  }, [activeChapter, chapterCount]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modalOpen) return;
+      if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        jumpTo(activeChapter + 1);
+      } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+        e.preventDefault();
+        jumpTo(activeChapter - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeChapter, chapterCount, modalOpen]);
+
+  const canRerunDiff =
+    activeStudy && (activeStudy.study_type === 'disproportionality' || activeStudy.study_type === 'drug_exploration');
+
+  const moodColors: [string, string] = (() => {
+    if (activeChapter % 3 === 1) return ['#fecdd3', '#ddd6fe'];
+    if (activeChapter % 3 === 2) return ['#bae6fd', '#c7d2fe'];
+    return ['#ddd6fe', '#fbcfe8'];
+  })();
+
+  return (
+    <div style={{ ['--mood-a' as any]: moodColors[0], ['--mood-b' as any]: moodColors[1] }}>
+      <div className="scroll-progress" style={{ width: `${Math.max(4, scrollPct)}%` }} />
+      <div className="aurora-layer">
+        <div
+          className="orb orb-a"
+          style={{ transform: `translate3d(${activeChapter * 18}px, ${activeChapter * -22}px, 0)` }}
+        />
+        <div
+          className="orb orb-b"
+          style={{ transform: `translate3d(${activeChapter * -22}px, ${activeChapter * 18}px, 0)` }}
+        />
+      </div>
+
+      {/* Minimal Floating Top HUD */}
+      <div className="hud-top">
+        <div className="brand-pill">
+          <span className="brand-dot">PV</span>
+          <span>PVS-Open</span>
+        </div>
+        <div className="hud-actions">
+          {canRerunDiff && (
+            <button type="button" className="hud-btn" onClick={handleRerunDiff} title="Re-run against live openFDA & compare changes">
+              ↻ Re-run & Diff
+            </button>
+          )}
+          {activeStudy && (
+            <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=html`} title="Download standalone offline HTML snapshot">
+              Save Snapshot (.html)
+            </a>
+          )}
+          <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
+            ✦ Explore / Connect ({health?.workspace.total_studies ?? 0})
+          </button>
+        </div>
+      </div>
+
+      {/* Right-Side Chapter Dots */}
+      {chapterCount > 1 && !loading && (
+        <nav className="chapter-nav" aria-label="Story chapters">
+          {Array.from({ length: chapterCount }).map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              className={`chapter-dot ${activeChapter === idx ? 'active' : ''}`}
+              onClick={() => jumpTo(idx)}
+              aria-label={`Go to screen ${idx + 1}`}
+            />
+          ))}
+        </nav>
+      )}
+
+      {/* Full-Screen Cinematic Deck Stage */}
+      <div
+        className="scroll-container"
+        ref={scrollRef}
+        onWheel={(e) => {
+          if (modalOpen || Math.abs(e.deltaY) < 18) return;
+          const now = Date.now();
+          if (now - wheelLockRef.current < 950) return;
+          wheelLockRef.current = now;
+          jumpTo(e.deltaY > 0 ? activeChapter + 1 : activeChapter - 1);
+        }}
+        onTouchStart={(e) => {
+          touchStartYRef.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartYRef.current == null) return;
+          const dy = touchStartYRef.current - (e.changedTouches[0]?.clientY ?? touchStartYRef.current);
+          touchStartYRef.current = null;
+          if (Math.abs(dy) > 40) {
+            jumpTo(dy > 0 ? activeChapter + 1 : activeChapter - 1);
+          }
+        }}
+      >
+        {loading ? (
+          <section className="screen state-current">
+            <div className="screen-inner">
+              <div className="radar-spin" />
+              <div className="kicker">Live openFDA Query</div>
+              <p className="lead-line">Scanning public FAERS reports...</p>
+            </div>
+          </section>
+        ) : error ? (
+          <section className="screen state-current">
+            <div className="screen-inner">
+              <span className="pill-badge pill-rose">Query Notice</span>
+              <p className="lead-line">{error}</p>
+              <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
+                Try Another Query
+              </button>
+            </div>
+          </section>
+        ) : !activeStudy ? (
+          <section className="screen state-current">
+            <div className="screen-inner">
+              <span className="pill-badge pill-cyan">Public openFDA Explorer</span>
+              <h1 className="display-title">One Pattern.<br />One Screen.</h1>
+              <p className="lead-line">
+                Explore public FDA spontaneous adverse event reports in a calm, scroll-driven visual story.
+              </p>
+              <div className="preset-grid" style={{ justifyContent: 'center' }}>
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => runQuery(p.mode, p.drug, p.event, p.drugB)}
+                  >
+                    ✦ {p.label}
+                  </button>
+                ))}
+              </div>
+              <PublicDisclaimerFooter />
+            </div>
+          </section>
+        ) : (
+          <>
+            {/* 0) HEAD-TO-HEAD DRUG COMPARISON (VS) STORY */}
+            {activeStudy.study_type === 'drug_comparison' && (() => {
+              const p = activeStudy.payload;
+              const comp = p.comparison || {};
+              const ra = p.result_a || {};
+              const rb = p.result_b || {};
+              const ova = ra.overall || {};
+              const ovb = rb.overall || {};
+              const lca = ra.label_check || {};
+              const lcb = rb.label_check || {};
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {() => (
+                      <>
+                        <span className="pill-badge pill-cyan">Head-to-Head Comparison</span>
+                        <div className="kicker">{p.drug_a} vs. {p.drug_b}</div>
+                        <h1 className="display-title">{p.event_pt}</h1>
+                        <p className="lead-line">
+                          {comp.higher_drug && comp.higher_multiplier
+                            ? `${comp.higher_multiplier}x higher reporting ratio observed in ${comp.higher_drug}.`
+                            : 'Side-by-side public openFDA FAERS reporting comparison.'}
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Reporting Ratio Duel</div>
+                        <div className="vs-grid">
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_a}</div>
+                            <SignalRing ror={ova.ror} ic025={ova.ic025} strength={ova.signal_strength} active={inView} />
+                            <StrengthBadge strength={ova.signal_strength} />
+                          </div>
+                          <div className="vs-badge">VS</div>
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_b}</div>
+                            <SignalRing ror={ovb.ror} ic025={ovb.ic025} strength={ovb.signal_strength} active={inView} />
+                            <StrengthBadge strength={ovb.signal_strength} />
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Side-by-Side Numbers</div>
+                        <div className="vs-grid">
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_a}</div>
+                            <div className="trio-num"><CountNum value={comp.cases_a} active={inView} /></div>
+                            <div className="trio-lbl">Matched Reports</div>
+                            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
+                              95% CI: {ova.ror_ci_95?.[0] ?? '—'}–{ova.ror_ci_95?.[1] ?? '—'} · IC025: {ova.ic025 ?? '—'}
+                            </div>
+                          </div>
+                          <div className="vs-badge">VS</div>
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_b}</div>
+                            <div className="trio-num"><CountNum value={comp.cases_b} active={inView} /></div>
+                            <div className="trio-lbl">Matched Reports</div>
+                            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
+                              95% CI: {ovb.ror_ci_95?.[0] ?? '—'}–{ovb.ror_ci_95?.[1] ?? '—'} · IC025: {ovb.ic025 ?? '—'}
+                            </div>
+                          </div>
+                        </div>
+                        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+                          Differences reflect spontaneous reporting patterns and may be influenced by under-reporting or switching bias.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {() => (
+                      <>
+                        <div className="kicker">FDA Product Label Comparison</div>
+                        <div className="vs-grid">
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_a}</div>
+                            <LabelBadge status={lca.labeled_status} />
+                            <div style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>
+                              {(lca.matched_sections || []).slice(0, 3).join(', ') || 'No direct match'}
+                            </div>
+                          </div>
+                          <div className="vs-badge">VS</div>
+                          <div className="vs-card">
+                            <div className="kicker">{p.drug_b}</div>
+                            <LabelBadge status={lcb.labeled_status} />
+                            <div style={{ fontSize: 12.5, color: 'var(--text-dim)' }}>
+                              {(lcb.matched_sections || []).slice(0, 3).join(', ') || 'No direct match'}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                            Save Comparison Snapshot (.html)
+                          </a>
+                          <button type="button" className="hud-btn" onClick={() => setModalOpen(true)}>
+                            Compare Other Drugs
+                          </button>
+                        </div>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
+            {/* 1) SINGLE AE PATTERN STORY */}
+            {activeStudy.study_type === 'disproportionality' && (() => {
+              const ov = activeStudy.payload.overall || {};
+              const c = ov.contingency || {};
+              const lc = activeStudy.payload.label_check;
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {() => (
+                      <>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <StrengthBadge strength={ov.signal_strength} />
+                          <LabelBadge status={lc?.labeled_status} />
+                        </div>
+                        <div className="kicker">{activeStudy.drug}</div>
+                        <h1 className="display-title">{activeStudy.event_pt}</h1>
+                        <p className="lead-line">
+                          Public openFDA FAERS snapshot across {Number(c.N || 0).toLocaleString()} spontaneous reports.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Reporting Ratio (ROR)</div>
+                        <SignalRing ror={ov.ror} ic025={ov.ic025} strength={ov.signal_strength} active={inView} />
+                        <p className="lead-line">
+                          {ov.ror
+                            ? `Reported ${ov.ror}x more frequently than background (95% CI: ${ov.ror_ci_95?.[0]}–${ov.ror_ci_95?.[1]}).`
+                            : 'Insufficient paired reports to compute a stable reporting ratio.'}
+                        </p>
+                        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+                          Spontaneous reporting ratio reflects reporting frequency, not proven causation or incidence rate.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Key Numbers</div>
+                        <div className="trio-grid">
+                          <div className="trio-card">
+                            <div className="trio-num"><CountNum value={c.a} active={inView} /></div>
+                            <div className="trio-lbl">Matched Reports</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num">{ov.ic025 ?? '—'}</div>
+                            <div className="trio-lbl">WHO IC025</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num">{ov.prr ?? '—'}</div>
+                            <div className="trio-lbl">PRR Score</div>
+                          </div>
+                        </div>
+                        <p className="lead-line">Expected by chance: {ov.expected ?? '—'} · Yates Chi2 = {ov.chi2_yates ?? '—'}</p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {() => (
+                      <>
+                        <div className="kicker">FDA Product Label Context</div>
+                        <LabelBadge status={lc?.labeled_status} />
+                        {lc?.snippets?.[0] ? (
+                          <div className="quote-glass">
+                            <strong>{lc.snippets[0].section}:</strong> …{lc.snippets[0].excerpt}…
+                          </div>
+                        ) : (
+                          <p className="lead-line">No exact term match found in sampled FDA SPL product label sections.</p>
+                        )}
+                        <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            className="hud-btn hud-btn-primary"
+                            onClick={() => runQuery('cohort', activeStudy.drug || drug, activeStudy.event_pt || eventPt)}
+                          >
+                            Check Onset Timing →
+                          </button>
+                          <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                            Save Offline Snapshot
+                          </a>
+                        </div>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
+            {/* 2) TEMPORAL DIFF STORY */}
+            {activeStudy.study_type === 'temporal_diff' && (() => {
+              const p = activeStudy.payload;
+              const d = p.diff || {};
+              const baseDate = String(p.baseline_created_at || '').slice(0, 10);
+              const curDate = String(activeStudy.created_at || '').slice(0, 10);
+              const fmtDelta = (n: number | null | undefined, suffix = '') => {
+                if (n == null) return '—';
+                return `${n > 0 ? '+' : ''}${n}${suffix}`;
+              };
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {() => (
+                      <>
+                        <span className="pill-badge pill-cyan">Longitudinal Snapshot Diff</span>
+                        <div className="kicker">{activeStudy.drug} {activeStudy.event_pt ? `→ ${activeStudy.event_pt}` : ''}</div>
+                        <h1 className="display-title">{baseDate} → {curDate}</h1>
+                        <p className="lead-line">
+                          Comparing your saved baseline snapshot against live openFDA FAERS data using identical filters.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {() => (
+                      <>
+                        <div className="kicker">Observed Delta</div>
+                        <div className="trio-grid">
+                          <div className="trio-card">
+                            <div className="trio-num">{fmtDelta(d.delta_cases)}</div>
+                            <div className="trio-lbl">Δ Reports</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num">{fmtDelta(d.delta_ror, 'x')}</div>
+                            <div className="trio-lbl">Δ ROR</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num" style={{ fontSize: 28 }}>
+                              {d.label_changed ? 'Changed' : 'Unchanged'}
+                            </div>
+                            <div className="trio-lbl">FDA Label Text</div>
+                          </div>
+                        </div>
+                        <p className="lead-line">
+                          Baseline: {Number(d.baseline_cases || 0).toLocaleString()} reports
+                          {d.baseline_ror != null ? ` (ROR ${d.baseline_ror}x)` : ''} → Current:{' '}
+                          {Number(d.current_cases || 0).toLocaleString()} reports
+                          {d.current_ror != null ? ` (ROR ${d.current_ror}x)` : ''}.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter}>
+                    {() => (
+                      <>
+                        <div className="kicker">Archive & Share</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>
+                          Snapshot Recorded
+                        </h2>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                            Save Diff Snapshot (.html)
+                          </a>
+                          <button type="button" className="hud-btn" onClick={() => setModalOpen(true)}>
+                            Explore Another Drug
+                          </button>
+                        </div>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
+            {/* 3) SIGNAL SCREENING STORY — ONE AE PER FULL SCREEN */}
+            {activeStudy.study_type === 'signal_screening' && (() => {
+              const t = activeStudy.payload.totals || {};
+              const sigs: any[] = (activeStudy.payload.signals || []).slice(0, 6);
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {(inView) => (
+                      <>
+                        <span className="pill-badge pill-cyan">Reporting Overview</span>
+                        <h1 className="display-title">{activeStudy.drug}</h1>
+                        <GiantNumber value={t.positive_signals ?? 0} active={inView} />
+                        <p className="lead-line">
+                          elevated reporting patterns among top {t.screened_pts ?? 0} MedDRA terms. Scroll to view one
+                          event per screen.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  {sigs.map((s, idx) => (
+                    <ScrollScreen
+                      key={s.event_pt}
+                      id={`chapter-${idx + 1}`}
+                      index={idx + 1}
+                      activeChapter={activeChapter}
+                      showNextCue={idx < sigs.length - 1}
+                      onNext={() => jumpTo(idx + 2)}
+                    >
+                      {(inView) => (
+                        <>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <StrengthBadge strength={s.signal_strength} />
+                            <LabelBadge status={s.labeled_status} />
+                          </div>
+                          <div className="kicker">Pattern {idx + 1} of {sigs.length}</div>
+                          <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.8vw, 48px)' }}>
+                            {s.event_pt}
+                          </h2>
+                          <SignalRing ror={s.ror} ic025={s.ic025} strength={s.signal_strength} active={inView} />
+                          <p className="lead-line">
+                            {Number(s.case_count).toLocaleString()} spontaneous reports · IC025 = {s.ic025}
+                          </p>
+                          <button
+                            type="button"
+                            className="hud-btn"
+                            onClick={() => runQuery('disprop', activeStudy.drug || drug, s.event_pt)}
+                          >
+                            Inspect Label & Details →
+                          </button>
+                          {idx === sigs.length - 1 && <PublicDisclaimerFooter />}
+                        </>
+                      )}
+                    </ScrollScreen>
+                  ))}
+                </>
+              );
+            })()}
+
+            {/* 4) DRUG EXPLORATION STORY */}
+            {activeStudy.study_type === 'drug_exploration' && (() => {
+              const p = activeStudy.payload;
+              const t = p.totals || {};
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {(inView) => (
+                      <>
+                        <span className="pill-badge pill-cyan">Drug Pulse</span>
+                        <div className="kicker">{activeStudy.drug}</div>
+                        <GiantNumber value={t.total_reports ?? 0} active={inView} />
+                        <p className="lead-line">
+                          spontaneous FAERS reports · {t.serious_pct ?? 0}% marked serious · {Number(t.fatal_reports || 0).toLocaleString()} fatal outcomes reported
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Most Frequently Reported</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Top 5 Events</h2>
+                        <ScrollBars
+                          items={p.top_reactions || []}
+                          labelKey="term"
+                          active={inView}
+                          maxItems={5}
+                          onPick={(pt) => runQuery('disprop', activeStudy.drug || drug, pt)}
+                        />
+                        <p className="lead-line" style={{ fontSize: 13 }}>Tap any bar to view its dedicated reporting story.</p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Global Footprint</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Top Countries</h2>
+                        <ScrollBars items={p.top_countries || []} labelKey="term" active={inView} maxItems={5} />
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Reporter Mix</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Who Submitted Reports</h2>
+                        <ScrollBars items={p.reporter_qualifications || []} labelKey="label" active={inView} maxItems={4} />
+                        <button
+                          type="button"
+                          className="hud-btn hud-btn-primary"
+                          style={{ marginTop: 8 }}
+                          onClick={() => runQuery('screen', activeStudy.drug || drug, '')}
+                        >
+                          Screen Top Patterns →
+                        </button>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
+            {/* 5) COHORT & ONSET TIMING STORY */}
+            {activeStudy.study_type === 'cohort_analysis' && (() => {
+              const p = activeStudy.payload;
+              const tto = p.time_to_onset || {};
+              const dd = p.deduplication || {};
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {(inView) => (
+                      <>
+                        <span className="pill-badge pill-cyan">Reported Onset Timing</span>
+                        <div className="kicker">{activeStudy.drug} → {activeStudy.event_pt || 'All Events'}</div>
+                        <GiantNumber value={tto.median_days} suffix="d" active={inView} />
+                        <p className="lead-line">
+                          median reported days to onset (IQR {tto.q1_days ?? '—'}–{tto.q3_days ?? '—'}d across {tto.valid_n || 0} dated reports)
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Timing Curve</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Reported Onset Windows</h2>
+                        <ScrollBars items={tto.bins || []} labelKey="bucket" active={inView} maxItems={6} />
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Structured Action Field</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Action Taken With Drug</h2>
+                        <ScrollBars items={p.dechallenge_action || []} labelKey="label" active={inView} maxItems={4} />
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {() => (
+                      <>
+                        <div className="kicker">Cohort Summary</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>
+                          {dd.unique_cases_analyzed || 0} Deduplicated Reports
+                        </h2>
+                        <p className="lead-line">
+                          Filtered {dd.version_duplicates_removed || 0} version duplicates from public structured records.
+                        </p>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                            Save Snapshot (.html)
+                          </a>
+                          <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=csv`}>
+                            Download CSV
+                          </a>
+                        </div>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+          </>
+        )}
+      </div>
+
+      {/* Floating Search, History & 1-Click MCP Connect Modal */}
+      {modalOpen && (
+        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 16 }}>Explore Live openFDA</strong>
+              <button type="button" className="hud-btn" style={{ padding: '4px 10px' }} onClick={() => setModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+
+            <div className="mode-row">
+              <button type="button" className={`mode-tab ${mode === 'compare' ? 'active' : ''}`} onClick={() => setMode('compare')}>
+                Compare (VS)
+              </button>
+              <button type="button" className={`mode-tab ${mode === 'disprop' ? 'active' : ''}`} onClick={() => setMode('disprop')}>
+                Single Event
+              </button>
+              <button type="button" className={`mode-tab ${mode === 'screen' ? 'active' : ''}`} onClick={() => setMode('screen')}>
+                Top Patterns
+              </button>
+              <button type="button" className={`mode-tab ${mode === 'explore' ? 'active' : ''}`} onClick={() => setMode('explore')}>
+                Drug Pulse
+              </button>
+              <button type="button" className={`mode-tab ${mode === 'cohort' ? 'active' : ''}`} onClick={() => setMode('cohort')}>
+                Onset Timing
+              </button>
+            </div>
+
+            <form
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                runQuery(mode, drug, eventPt, drugB);
+              }}
+            >
+              <div style={mode === 'compare' ? { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } : undefined}>
+                <input
+                  className="modal-input"
+                  value={drug}
+                  onChange={(e) => setDrug(e.target.value)}
+                  placeholder={mode === 'compare' ? 'Drug A (e.g. LISINOPRIL)...' : 'Drug name (e.g. SEMAGLUTIDE)...'}
+                  required
+                />
+                {mode === 'compare' && (
+                  <input
+                    className="modal-input"
+                    value={drugB}
+                    onChange={(e) => setDrugB(e.target.value)}
+                    placeholder="Drug B (e.g. LOSARTAN)..."
+                    required
+                  />
+                )}
+              </div>
+              {(mode === 'disprop' || mode === 'compare' || mode === 'cohort') && (
+                <input
+                  className="modal-input"
+                  value={eventPt}
+                  onChange={(e) => setEventPt(e.target.value)}
+                  placeholder="Adverse event (e.g. Angioedema, Pancreatitis)..."
+                  required={mode === 'disprop' || mode === 'compare'}
+                />
+              )}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <input
+                  className="modal-input"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  placeholder="From (YYYY-MM-DD, optional)"
+                />
+                <input
+                  className="modal-input"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  placeholder="To (YYYY-MM-DD, optional)"
+                />
+              </div>
+              <button type="submit" className="hud-btn hud-btn-primary" style={{ justifyContent: 'center', padding: '12px' }}>
+                Launch Scroll Story →
+              </button>
+            </form>
+
+            <div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
+                Connect Desktop AI Companion (1-Click MCP)
+              </div>
+              <div className="preset-grid">
+                {mcpClients.map((c) => (
+                  <button
+                    key={c.client}
+                    type="button"
+                    className="chip-btn"
+                    style={c.registered ? { borderColor: '#10b981', color: '#059669', background: '#ecfdf5' } : undefined}
+                    onClick={() => handleRegisterMcp(c.client)}
+                  >
+                    {c.registered ? '✓ ' : '+ '}
+                    {c.client.charAt(0).toUpperCase() + c.client.slice(1)}
+                  </button>
+                ))}
+              </div>
+              {mcpToast && (
+                <div style={{ fontSize: 12, color: 'var(--indigo)', marginTop: 6 }}>{mcpToast}</div>
+              )}
+            </div>
+
+            {studies.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
+                  Saved Studies ({studies.length})
+                </div>
+                <div className="preset-grid">
+                  {studies.slice(0, 8).map((st) => (
+                    <button key={st.id} type="button" className="chip-btn" onClick={() => openStudy(st.id)}>
+                      {st.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

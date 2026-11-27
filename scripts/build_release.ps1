@@ -1,0 +1,51 @@
+<#
+.SYNOPSIS
+    Build zero-dependency Windows release artifacts for PVS-Open (PVS-Open.exe, Portable ZIP, and User-Scope Setup.exe).
+#>
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+
+Write-Host "[1/5] Building lightweight React frontend..."
+Push-Location (Join-Path $Root "frontend")
+npm run build
+if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
+Pop-Location
+
+$Py = Join-Path $Root ".venv\Scripts\python.exe"
+if (-not (Test-Path $Py)) {
+    throw "Virtual environment not found at $Py. Run: python -m venv .venv"
+}
+
+Write-Host "[2/5] Running backend test suite..."
+& $Py -m pytest -q
+if ($LASTEXITCODE -ne 0) { throw "Pytest failed." }
+
+Write-Host "[3/5] Ensuring PyInstaller is installed..."
+& $Py -m pip install -q -e ".[build]"
+if ($LASTEXITCODE -ne 0) { throw "Failed to install build dependencies." }
+
+Write-Host "[4/5] Building standalone PVS-Open.exe..."
+& $Py -m PyInstaller --noconfirm --clean (Join-Path $Root "packaging\pvs_open.spec")
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
+
+$ReleaseDir = Join-Path $Root "releases"
+New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+
+$ZipPath = Join-Path $ReleaseDir "PVS-Open-0.1.0-win64-portable.zip"
+if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+Compress-Archive -Path (Join-Path $Root "dist\PVS-Open.exe"), (Join-Path $Root "README.md") -DestinationPath $ZipPath
+Write-Host "Created portable release: $ZipPath"
+
+Write-Host "[5/5] Checking for Inno Setup compiler (ISCC.exe)..."
+$Iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+if (-not $Iscc) {
+    $DefaultIscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+    if (Test-Path $DefaultIscc) { $Iscc = $DefaultIscc }
+}
+if ($Iscc) {
+    & $Iscc (Join-Path $Root "packaging\installer.iss")
+    Write-Host "Created user-scope installer in $ReleaseDir"
+} else {
+    Write-Host "Inno Setup (ISCC.exe) not found; skipped Setup.exe (portable ZIP and PVS-Open.exe are ready)."
+}
