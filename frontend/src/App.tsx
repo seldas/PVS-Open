@@ -237,6 +237,12 @@ function PublicDisclaimerFooter() {
   );
 }
 
+function clientDisplayName(client: string): string {
+  if (client === 'codex') return 'ChatGPT / Codex';
+  if (client === 'antigravity') return 'Antigravity';
+  return client.charAt(0).toUpperCase() + client.slice(1);
+}
+
 export default function App() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -650,7 +656,7 @@ export default function App() {
                     </h2>
                     <p className="lead-line">
                       This online page is a live preview. To ask any openFDA question inside{' '}
-                      <strong>Claude Code, Antigravity, Claude Desktop, or Cursor</strong> and save your own private
+                      <strong>Antigravity or ChatGPT / Codex</strong> and save your own private
                       study library, download the local app.
                     </p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -673,7 +679,7 @@ export default function App() {
                     <p className="lead-line">
                       Click once to connect PVS-Open to your desktop AI tool, then restart that app to enable live FDA queries.
                     </p>
-                    <div className="trio-grid">
+                    <div className="trio-grid" style={{ maxWidth: 520, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
                       {mcpClients.map((c) => (
                         <button
                           key={c.client}
@@ -686,8 +692,8 @@ export default function App() {
                           }}
                           onClick={() => handleRegisterMcp(c.client)}
                         >
-                          <div style={{ fontSize: 18, fontWeight: 700, textTransform: 'capitalize', color: 'var(--text)' }}>
-                            {c.client === 'claude' ? 'Claude Desktop' : c.client}
+                          <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
+                            {clientDisplayName(c.client)}
                           </div>
                           <div style={{ marginTop: 10 }}>
                             <span className={`pill-badge ${c.registered ? 'pill-emerald' : 'pill-cyan'}`}>
@@ -714,7 +720,7 @@ export default function App() {
                     Try Asking in Chat
                   </h2>
                   <p className="lead-line">
-                    Copy any prompt below into Antigravity, Claude, or Cursor — every answer returns a direct link straight to its visual story.
+                    Copy any prompt below into Antigravity or ChatGPT / Codex — every answer returns a direct link straight to its visual story.
                   </p>
                   <div className="bars-stage" style={{ gap: 10, padding: 18 }}>
                     {SAMPLE_PROMPTS.map((prompt) => (
@@ -1632,7 +1638,7 @@ export default function App() {
                         onClick={() => handleRegisterMcp(c.client)}
                       >
                         {c.registered ? '✓ ' : '+ '}
-                        {c.client === 'claude' ? 'Claude Desktop' : c.client.charAt(0).toUpperCase() + c.client.slice(1)}
+                        {clientDisplayName(c.client)}
                       </button>
                     ))}
                   </div>

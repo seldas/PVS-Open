@@ -22,12 +22,12 @@ Want to see how it feels first? Open the **[Live Demo](https://pvs-open.onrender
 
 ## Use It With Your Own AI Assistant
 
-To ask your own questions inside **Claude**, **Antigravity**, or **Cursor** and keep a personal library of everything you explore:
+To ask your own questions inside **Antigravity** or **ChatGPT / Codex** and keep a personal library of everything you explore:
 
 1. **Download** the latest version from [Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip the folder.
 2. **Open `PVS-Open.exe`** — a welcome page will open in your browser.
    > *Windows tip*: Because this is a new independent project, Windows may show a blue prompt the first time you open it. Click **More info → Run anyway**.
-3. **Connect your AI** — click **Claude**, **Antigravity**, or **Cursor** on the welcome page, then restart that app.
+3. **Connect your AI** — click **Antigravity** or **ChatGPT / Codex** on the welcome page, then restart that app.
 
 *(Optional)* If you plan to ask lots of questions every day, click **`⚙ Settings & Library`** in the top-right corner to add a free key from [open.fda.gov](https://open.fda.gov/apis/authentication/).
 

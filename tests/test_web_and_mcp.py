@@ -26,7 +26,19 @@ def test_fastapi_health_and_studies(monkeypatch, tmp_path) -> None:
     mcp_resp = client.get("/api/mcp/status")
     assert mcp_resp.status_code == 200
     clients = {c["client"] for c in mcp_resp.json()["clients"]}
-    assert {"antigravity", "claude", "cursor"}.issubset(clients)
+    assert clients == {"antigravity", "codex"}
+
+    # Test lossless TOML upsert for ChatGPT / Codex config.toml
+    from pvs_open.mcp_installer import _upsert_codex_toml
+
+    sample_toml = 'model = "gpt-6.1"\nservice_tier = "priority"\n'
+    updated = _upsert_codex_toml(sample_toml, {"command": r"C:\Apps\PVS-Open.exe", "args": ["mcp"]})
+    assert 'model = "gpt-6.1"' in updated
+    assert "[mcp_servers.pvs-open]" in updated
+    assert 'args = ["mcp"]' in updated
+    # Re-running replaces cleanly without duplicating the table
+    updated_twice = _upsert_codex_toml(updated, {"command": r"C:\Apps\PVS-Open.exe", "args": ["mcp"]})
+    assert updated_twice.count("[mcp_servers.pvs-open]") == 1
 
     save_key = client.post("/api/settings/api-key", json={"api_key": "testkey1234567890"})
     assert save_key.status_code == 200
