@@ -83,6 +83,7 @@ def test_mcp_tools_registered() -> None:
         tools = asyncio.run(mcp.list_tools())
         tool_names = {t.name for t in tools}
     expected = {
+        "openfda_help",
         "openfda_workspace_status",
         "openfda_explore_drug",
         "openfda_explore_event",

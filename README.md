@@ -44,6 +44,7 @@ Once connected, just ask naturally in chat:
 - *"How many days after starting **Semaglutide** is **Pancreatitis** usually reported?"*
 - *"Which countries reported the most **Abacavir** events in 2026?"*
 - *"Check my saved study again and show what changed."*
+- *"`#PVS-Open --help` — see everything PVS-Open can do and get guided suggestions."*
 
 Every answer comes with a link that opens straight to its visual story.
 
@@ -64,7 +65,6 @@ PVS-Open looks up publicly available reports that patients, doctors, and pharmac
 
 - **Not medical advice**: Public reports only show what people chose to report — they **cannot prove** that a medicine caused a side effect, and they **do not tell you** how common a side effect is. Always talk to a healthcare professional about your medications.
 - **Public summaries only**: To protect patient privacy, public FDA reports do not include personal doctor notes or full case stories.
-- **Looking for professional safety review tools?** See [**PVS**](https://github.com/seldas/PVS).
 
 ---
 

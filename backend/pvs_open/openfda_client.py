@@ -18,7 +18,7 @@ OPENFDA_LABEL_URL = "https://api.fda.gov/drug/label.json"
 PUBLIC_DATA_NOTICE = (
     "Informational public data only — not medical advice. Public openFDA FAERS reports are "
     "spontaneous, exclude clinical narratives, cannot establish drug-event causation, and do not "
-    "measure true incidence rates. For specialist regulatory pharmacovigilance, use PVS."
+    "measure true incidence rates."
 )
 
 # OpenFDA E2B R2 code maps

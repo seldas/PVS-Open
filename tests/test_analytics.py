@@ -204,11 +204,10 @@ def test_cohort_dedup_tto_and_exports(tmp_path: Path) -> None:
     disprop = run_disproportionality(fake, "SEMAGLUTIDE", "Pancreatitis", include_label_check=False)  # type: ignore[arg-type]
     assert disprop["overall"]["signal_strength"] == "Strong"
 
-    # Snapshot HTML export must be standalone, conservative, and link to PVS
+    # Snapshot HTML export must be standalone and include the public non-medical-advice notice
     snap_html = export_study_to_snapshot_html(loaded)
     assert "<!doctype html>" in snap_html.lower()
     assert "not medical advice" in snap_html.lower()
-    assert "github.com/seldas/PVS" in snap_html
 
     # Temporal diff against a saved baseline disproportionality study
     baseline_saved = store.save_study(

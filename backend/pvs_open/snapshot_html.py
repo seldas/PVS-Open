@@ -8,8 +8,6 @@ from typing import Any
 
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE
 
-PVS_REPO_URL = "https://github.com/seldas/PVS"
-
 
 def _conservative_signal_label(strength: str | None) -> tuple[str, str]:
     if strength == "Strong":
@@ -322,16 +320,12 @@ def _build_screens_html(study: dict[str, Any]) -> list[str]:
             """
         )
 
-    # Final Legal & PVS Bridge Screen
+    # Final Public Data Notice Screen
     screens.append(
         f"""
         <span class="pill pill-cyan">Important Public Data Notice</span>
         <h2 class="display-title" style="font-size:clamp(24px,3.8vw,38px)">How to Read This Snapshot</h2>
         <div class="quote">{html.escape(PUBLIC_DATA_NOTICE)}</div>
-        <p class="lead" style="font-size:14px">
-          Need clinical narratives, regulatory DASR workbooks, or GxP-audited pharmacovigilance?
-          Explore <a href="{PVS_REPO_URL}" target="_blank" rel="noreferrer" style="color:#4f46e5;font-weight:600">PVS (Specialist Suite)</a>.
-        </p>
         """
     )
     return screens

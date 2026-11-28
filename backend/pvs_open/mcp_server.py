@@ -37,10 +37,13 @@ from pvs_open.storage import StudyStore
 mcp = _MCPServer(
     "PVS-Open",
     instructions=(
-        "AI-native public openFDA FAERS pharmacovigilance surveillance server. "
+        "AI-native public openFDA FAERS pharmacovigilance explorer. "
         "Note: Public openFDA data excludes clinical narratives; focus on structured epidemiology, "
         "2x2 disproportionality (ROR, PRR, IC025, Chi2), SPL label cross-checking, "
-        "time-to-onset (TTO), and structured dechallenge/rechallenge analysis. "
+        "time-to-onset (TTO), emerging reporting patterns, and head-to-head drug comparisons. "
+        "HELP COMMAND TRIGGER: Whenever the user types `#PVS-Open`, `#PVS-Open --help`, `pvs-open --help`, "
+        "`pvs-open help`, or asks what PVS-Open can do, immediately call `openfda_help` and present its "
+        "overview and guided starter questions in English (unless the user explicitly asks for another language). "
         "IMPORTANT PRESENTATION RULE: Every analytical tool returns a live `dashboard_url` "
         "(e.g. http://127.0.0.1:8788/?study=std_...). You MUST always include the clickable "
         "`dashboard_url` in your response so the user can immediately view the interactive "
@@ -108,6 +111,73 @@ def _dashboard_url(
 
 def _to_json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+@mcp.tool()
+def openfda_help() -> str:
+    """
+    Return a plain-language English overview of what PVS-Open can do, live workspace status,
+    and guided starter prompts. Call this whenever the user types `#PVS-Open`, `#PVS-Open --help`,
+    `pvs-open help`, or asks how to get started. Respond in English by default unless the user
+    explicitly requests another language.
+    """
+    settings, store, _ = _runtime()
+    stats = store.stats()
+    recent = store.list_studies(limit=3)
+    base_url = _dashboard_url(settings.host, settings.port, ensure_running=not settings.cloud_mode, settings=settings)
+    quota_label = "120,000/day (API key active)" if settings.openfda_api_key else "1,000/day (default)"
+
+    recent_lines = ""
+    if recent:
+        items = "\n".join(
+            f"- [{st['title']}]({_dashboard_url(settings.host, settings.port, st['id'], settings=settings)})"
+            for st in recent
+        )
+        recent_lines = f"\n### Recent Saved Studies\n{items}\n"
+
+    help_md = (
+        "## Welcome to **PVS-Open**\n"
+        "Explore public FDA medication safety reports through conversation — every answer comes with an interactive, "
+        "scroll-through visual story you can open in your browser or save as an offline webpage.\n\n"
+        f"**Workspace Status:** {stats['total_studies']} saved studies · API Quota: {quota_label} · "
+        f"[Open Visual Companion]({base_url})\n"
+        f"{recent_lines}\n"
+        "### What I Can Help You Explore\n"
+        "1. **Medication Overview** — Top reported side effects, reporting countries, and trends for any drug.\n"
+        "2. **Side-by-Side Comparison (VS)** — Compare two medications on the same side effect and see how their FDA labels differ.\n"
+        "3. **Emerging Safety Radar** — Spot side effects that have recently surged compared to prior years, with verifiable links back to raw FDA data.\n"
+        "4. **Side Effect Reverse Lookup** — Start from a side effect and see which medications are most frequently reported with it.\n"
+        "5. **Onset Timing & Patient Profile** — See how many days after starting a medication an event is typically reported, plus patient age, sex split, and common co-medications.\n"
+        "6. **Re-check & Track Changes** — Re-run any saved study to see what changed in newer FDA data.\n\n"
+        "### Try Starting With One of These\n"
+        '- *"Compare **Lisinopril** and **Losartan** for **Angioedema**."*\n'
+        '- *"What new or surging side effects showed up for **Semaglutide** in 2025?"*\n'
+        '- *"Show me the most reported side effects for **Semaglutide** in 2025."*\n'
+        '- *"How many days after starting **Semaglutide** is **Pancreatitis** usually reported?"*\n'
+        '- *"Which medications are most frequently reported with **Pancreatitis**?"*\n\n'
+        "**How would you like to start?** Tell me a medication name (or pick any example above) and we'll jump right in."
+    )
+
+    return _to_json(
+        {
+            "language_default": "English (unless the user explicitly asks for another language)",
+            "dashboard_url": base_url,
+            "total_studies": stats["total_studies"],
+            "quota": quota_label,
+            "help_markdown": help_md,
+        }
+    )
+
+
+@mcp.prompt(
+    name="pvs_open_help",
+    description="Show an overview of what PVS-Open can do and guide the user with starter questions.",
+)
+def pvs_open_help_prompt() -> str:
+    return (
+        "Call `openfda_help` and present its `help_markdown` overview cleanly in English "
+        "(unless the user asked for another language) to help them get started with PVS-Open."
+    )
 
 
 @mcp.tool()

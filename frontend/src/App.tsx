@@ -4,8 +4,6 @@ import { HealthInfo, McpClientStatus, StudyDetail, StudyMeta } from './types';
 
 type Mode = 'disprop' | 'compare' | 'screen' | 'explore' | 'cohort';
 
-const PVS_SPECIALIST_URL = 'https://github.com/seldas/PVS';
-
 const DEMO_PRESETS = [
   { label: 'Lisinopril vs Losartan · Angioedema', mode: 'compare' as Mode, drug: 'LISINOPRIL', drugB: 'LOSARTAN', event: 'Angioedema' },
   { label: 'Semaglutide vs Tirzepatide · Gastric Emptying', mode: 'compare' as Mode, drug: 'SEMAGLUTIDE', drugB: 'TIRZEPATIDE', event: 'Impaired gastric emptying' },
@@ -228,11 +226,7 @@ function PublicDisclaimerFooter() {
   return (
     <p style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 560, margin: '8px 0 0' }}>
       Informational public openFDA FAERS data — spontaneous reports do not establish causation or incidence rate and are
-      not medical advice. Need specialist regulatory review?{' '}
-      <a href={PVS_SPECIALIST_URL} target="_blank" rel="noreferrer" style={{ color: 'var(--indigo)', fontWeight: 600 }}>
-        Explore PVS
-      </a>
-      .
+      not medical advice.
     </p>
   );
 }
