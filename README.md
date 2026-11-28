@@ -8,9 +8,23 @@ Instead of digging through complex government dashboards or dense spreadsheets, 
   <img src="docs/demo.gif" alt="PVS-Open Scroll Animation Demo — Lisinopril vs. Losartan for Angioedema" width="640" />
 </p>
 
+<p align="center">
+  <strong><a href="https://pvs-open.onrender.com">✦ Try the Live Demo (pvs-open.onrender.com)</a></strong>
+</p>
+
 ---
 
-## Start in 30 Seconds
+## Try Online (No Install)
+
+- **Live Interactive Demo**: **[https://pvs-open.onrender.com](https://pvs-open.onrender.com)** — try curated drug comparisons and scroll-driven visual stories right in your browser. *(Hosted on a free tier; the first visit after inactivity may take ~30 seconds to wake up.)*
+- **Connect Remote MCP** *(Antigravity / Cursor / Claude Code / Claude.ai / ChatGPT)*: point your AI client directly to:
+  ```text
+  https://pvs-open.onrender.com/mcp
+  ```
+
+---
+
+## Or Run Locally (Keep Your Own History)
 
 1. **Download** the latest release from [GitHub Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip it.
 2. **Open `PVS-Open.exe`** — it starts silently in the background and opens the guided Welcome page in your browser.
