@@ -209,9 +209,19 @@ function GiantNumber({ value, suffix = '', active }: { value: number | null | un
   );
 }
 
-function CountNum({ value, active }: { value: number | null | undefined; active: boolean }) {
-  const anim = useCountUp(value ?? 0, active, 850);
-  return <>{value != null ? Math.round(anim).toLocaleString() : '—'}</>;
+function CountNum({
+  value,
+  active,
+  decimals = 0,
+}: {
+  value: number | null | undefined;
+  active: boolean;
+  decimals?: number;
+}) {
+  const anim = useCountUp(value ?? 0, active, 950);
+  if (value == null) return <>—</>;
+  if (decimals > 0) return <>{anim.toFixed(decimals)}</>;
+  return <>{Math.round(anim).toLocaleString()}</>;
 }
 
 function PublicDisclaimerFooter() {
@@ -914,17 +924,32 @@ export default function App() {
                           <div className="trio-card">
                             <div className="trio-num"><CountNum value={c.a} active={inView} /></div>
                             <div className="trio-lbl">Matched Reports</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
+                              vs. {ov.expected != null ? Number(ov.expected).toLocaleString() : '—'} expected
+                            </div>
                           </div>
                           <div className="trio-card">
-                            <div className="trio-num">{ov.ic025 ?? '—'}</div>
+                            <div className="trio-num"><CountNum value={ov.ic025} decimals={2} active={inView} /></div>
                             <div className="trio-lbl">WHO IC025</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
+                              &gt; 0 flags elevated pattern
+                            </div>
                           </div>
                           <div className="trio-card">
-                            <div className="trio-num">{ov.prr ?? '—'}</div>
+                            <div className="trio-num"><CountNum value={ov.prr} decimals={2} active={inView} /></div>
                             <div className="trio-lbl">PRR Score</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 6 }}>
+                              ≥ 2 with Chi² ≥ 4 flags pattern
+                            </div>
                           </div>
                         </div>
-                        <p className="lead-line">Expected by chance: {ov.expected ?? '—'} · Yates Chi2 = {ov.chi2_yates ?? '—'}</p>
+                        <p className="lead-line" style={{ fontSize: 15 }}>
+                          Expected by chance: <strong>{ov.expected != null ? Number(ov.expected).toLocaleString() : '—'}</strong> · Yates Chi² ={' '}
+                          <strong>{ov.chi2_yates != null ? Number(ov.chi2_yates).toLocaleString() : '—'}</strong>
+                        </p>
+                        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 580, margin: '-8px 0 0' }}>
+                          Expected count estimates how many reports would appear randomly; Yates Chi² (≥ 4) tests whether the gap above chance is statistically meaningful.
+                        </p>
                       </>
                     )}
                   </ScrollScreen>
