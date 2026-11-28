@@ -379,8 +379,8 @@ def export_study_to_snapshot_html(study: dict[str, Any]) -> str:
   .inner {{ max-width:780px; width:100%; display:flex; flex-direction:column; align-items:center; text-align:center; gap:18px; opacity:0; transform:translateY(32px); filter:blur(6px); transition:all .75s cubic-bezier(.16,1,.3,1); }}
   .screen.in-view .inner {{ opacity:1; transform:translateY(0); filter:blur(0); }}
   .kicker {{ font-size:12px; font-weight:700; letter-spacing:.15em; text-transform:uppercase; color:var(--indigo); }}
-  .display-title {{ margin:0; font-size:clamp(32px,6vw,58px); font-weight:800; letter-spacing:-.04em; line-height:1.1; background:linear-gradient(125deg,#0f172a,#4f46e5); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }}
-  .display-giant {{ font-size:clamp(54px,10vw,104px); font-weight:800; letter-spacing:-.05em; line-height:1; background:linear-gradient(135deg,#0f172a,#4f46e5,#db2777); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }}
+  .display-title {{ margin:0; padding-bottom:.12em; font-size:clamp(32px,6vw,58px); font-weight:800; letter-spacing:-.04em; line-height:1.2; background:linear-gradient(125deg,#0f172a,#4f46e5); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }}
+  .display-giant {{ padding-bottom:.08em; font-size:clamp(54px,10vw,104px); font-weight:800; letter-spacing:-.05em; line-height:1.12; background:linear-gradient(135deg,#0f172a,#4f46e5,#db2777); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }}
   .lead {{ margin:0; font-size:17px; color:var(--dim); max-width:560px; }}
   .caveat {{ margin:0; font-size:12.5px; color:#64748b; max-width:520px; }}
   .meta-line {{ font-size:12px; color:#94a3b8; }}
