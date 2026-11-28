@@ -1166,6 +1166,76 @@ export default function App() {
               );
             })()}
 
+            {/* 4B) EVENT EXPLORATION STORY (REVERSE LOOKUP: EVENT -> TOP DRUGS) */}
+            {activeStudy.study_type === 'event_exploration' && (() => {
+              const p = activeStudy.payload;
+              const t = p.totals || {};
+              const recentYears = (p.annual_trend || []).slice(-5);
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {(inView) => (
+                      <>
+                        <span className="pill-badge pill-cyan">Event Pulse</span>
+                        <div className="kicker">Adverse Event Overview</div>
+                        <h1 className="display-title">{activeStudy.event_pt}</h1>
+                        <GiantNumber value={t.total_reports ?? 0} active={inView} />
+                        <p className="lead-line">
+                          spontaneous FDA reports · {t.serious_pct ?? 0}% marked serious ·{' '}
+                          {Number(t.fatal_reports || 0).toLocaleString()} fatal outcomes reported
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Most Frequently Co-Reported</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Top 5 Medications</h2>
+                        <ScrollBars
+                          items={p.top_drugs || []}
+                          labelKey="term"
+                          active={inView}
+                          maxItems={5}
+                          onPick={(drugName) => runQuery('disprop', drugName, activeStudy.event_pt || '')}
+                        />
+                        <p className="lead-line" style={{ fontSize: 13 }}>
+                          Tap any medication bar to inspect its dedicated reporting ratio and FDA label.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Global Footprint</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Top Countries</h2>
+                        <ScrollBars items={p.top_countries || []} labelKey="term" active={inView} maxItems={5} />
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Recent Reporting Trend</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>Last 5 Years</h2>
+                        <ScrollBars items={recentYears} labelKey="year" active={inView} maxItems={5} />
+                        <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                            Save Snapshot (.html)
+                          </a>
+                        </div>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
             {/* 5) COHORT & ONSET TIMING STORY */}
             {activeStudy.study_type === 'cohort_analysis' && (() => {
               const p = activeStudy.payload;

@@ -145,6 +145,32 @@ def _build_screens_html(study: dict[str, Any]) -> list[str]:
                 f'<div class="kicker">{drug}</div><h2 class="display-title" style="font-size:clamp(26px,4vw,42px)">{heading}</h2><div class="bars-box">{bars}</div>'
             )
 
+    elif stype == "event_exploration":
+        totals = payload.get("totals") or {}
+        screens.append(
+            f"""
+            <span class="pill pill-cyan">Event Pulse</span>
+            <div class="kicker">Adverse Event Overview</div>
+            <h1 class="display-title">{event_pt}</h1>
+            <div class="display-giant">{int(totals.get('total_reports') or 0):,}</div>
+            <p class="lead">spontaneous FAERS reports · {totals.get('serious_pct', 0)}% marked serious · {int(totals.get('fatal_reports') or 0):,} fatal outcomes reported.</p>
+            <div class="meta-line">Snapshot {study_id} · Captured {created_at[:10]}</div>
+            """
+        )
+        for heading, items, key in [
+            ("Top 5 Co-Reported Medications", (payload.get("top_drugs") or [])[:5], "term"),
+            ("Top 5 Reporting Countries", (payload.get("top_countries") or [])[:5], "term"),
+        ]:
+            max_v = max([1] + [int(x.get("count") or 0) for x in items])
+            bars = "".join(
+                f'<div class="bar-row"><div class="bar-head"><span>{html.escape(str(x.get(key)))}</span><span>{int(x.get("count") or 0):,}</span></div>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{max(5, round(int(x.get("count") or 0) / max_v * 100))}%"></div></div></div>'
+                for x in items
+            )
+            screens.append(
+                f'<div class="kicker">{event_pt}</div><h2 class="display-title" style="font-size:clamp(26px,4vw,42px)">{heading}</h2><div class="bars-box">{bars}</div>'
+            )
+
     elif stype == "drug_comparison":
         da = html.escape(str(payload.get("drug_a") or "Drug A"))
         db = html.escape(str(payload.get("drug_b") or "Drug B"))
