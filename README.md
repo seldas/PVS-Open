@@ -14,17 +14,15 @@ Instead of digging through complex government dashboards or dense spreadsheets, 
 
 ---
 
-## Try Online (No Install)
+## Try Online Demo (No Install)
 
-- **Live Interactive Demo**: **[https://pvs-open.onrender.com](https://pvs-open.onrender.com)** — try curated drug comparisons and scroll-driven visual stories right in your browser. *(Hosted on a free tier; the first visit after inactivity may take ~30 seconds to wake up.)*
-- **Connect Remote MCP** *(Antigravity / Cursor / Claude Code / Claude.ai / ChatGPT)*: point your AI client directly to:
-  ```text
-  https://pvs-open.onrender.com/mcp
-  ```
+Open **[https://pvs-open.onrender.com](https://pvs-open.onrender.com)** to try curated live drug comparisons and scroll-driven visual stories directly in your browser. *(Hosted on a free tier; the first visit after inactivity may take ~30 seconds to wake up.)*
 
 ---
 
-## Or Run Locally (Keep Your Own History)
+## Use With Your AI Tool (Local App + MCP)
+
+To ask your own questions inside **Claude Code**, **Antigravity**, **Claude Desktop**, or **Cursor** — and keep a private local library of your studies:
 
 1. **Download** the latest release from [GitHub Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip it.
 2. **Open `PVS-Open.exe`** — it starts silently in the background and opens the guided Welcome page in your browser.
@@ -70,21 +68,6 @@ PVS-Open uses the public **openFDA** database (FAERS spontaneous reports and FDA
 - **Need specialist regulatory review?** If you are a pharmacovigilance reviewer working with internal narratives, DASR workbooks, or GxP-audited workflows, explore [**PVS**](https://github.com/seldas/PVS).
 
 ---
-
-<details>
-<summary><strong>Use with Cloud AI (ChatGPT Custom GPT / Claude.ai / Deploy Your Own)</strong></summary>
-
-Deploy PVS-Open to **Render**, **Google Cloud Run**, **Fly.io**, or **Railway** using the included `Dockerfile` or `render.yaml`:
-
-1. Set environment variables:
-   - `PVS_OPEN_CLOUD_MODE=true`
-   - `PVS_OPEN_PUBLIC_URL=https://your-service-url`
-   - `OPENFDA_API_KEY=<your-free-key>`
-2. Connect your cloud AI:
-   - **ChatGPT Custom GPT**: Create a GPT → **Actions** → import `https://your-service-url/openapi.json`.
-   - **Claude.ai / ChatGPT / Gemini CLI (Remote MCP)**: Add `https://your-service-url/mcp` as a Streamable HTTP MCP server.
-
-</details>
 
 <details>
 <summary><strong>For Developers: Run from Source</strong></summary>

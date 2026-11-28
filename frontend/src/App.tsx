@@ -499,9 +499,20 @@ export default function App() {
               Save Snapshot (.html)
             </a>
           )}
-          <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
-            {apiKeyStatus.cloudMode ? '✦ Connect AI' : `⚙ Settings & Library (${health?.workspace.total_studies ?? 0})`}
-          </button>
+          {apiKeyStatus.cloudMode ? (
+            <a
+              className="hud-btn hud-btn-primary"
+              href="https://github.com/seldas/PVS-Open/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Download for AI MCP →
+            </a>
+          ) : (
+            <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
+              ⚙ Settings & Library ({health?.workspace.total_studies ?? 0})
+            </button>
+          )}
         </div>
       </div>
 
@@ -589,18 +600,16 @@ export default function App() {
                         ))}
                       </div>
                       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                        {apiKeyStatus.chatgptGptUrl && (
-                          <a
-                            className="hud-btn hud-btn-primary"
-                            href={apiKeyStatus.chatgptGptUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Open in ChatGPT →
-                          </a>
-                        )}
+                        <a
+                          className="hud-btn hud-btn-primary"
+                          href="https://github.com/seldas/PVS-Open/releases/latest"
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Download Local App for AI MCP →
+                        </a>
                         <button type="button" className="hud-btn" onClick={() => jumpTo(1)}>
-                          Connect Your AI Tool ↓
+                          How It Works ↓
                         </button>
                       </div>
                     </>
@@ -625,41 +634,24 @@ export default function App() {
               {() =>
                 apiKeyStatus.cloudMode ? (
                   <>
-                    <div className="kicker">Step 1 of 2 · Connect Cloud AI</div>
+                    <div className="kicker">Use With Your Own AI</div>
                     <h2 className="display-title" style={{ fontSize: 'clamp(30px, 5vw, 48px)' }}>
-                      Link ChatGPT or Claude.ai
+                      Run Locally With MCP
                     </h2>
                     <p className="lead-line">
-                      Paste either endpoint below into your cloud AI assistant to run live openFDA analyses and get
-                      shareable visual links.
+                      This online page is a live preview. To ask any openFDA question inside{' '}
+                      <strong>Claude Code, Antigravity, Claude Desktop, or Cursor</strong> and save your own private
+                      study library, download the local app.
                     </p>
-                    <div className="bars-stage" style={{ gap: 12, padding: 20 }}>
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12 }}
-                        onClick={() => {
-                          navigator.clipboard?.writeText(apiKeyStatus.mcpEndpoint).catch(() => {});
-                          setCopiedPrompt('mcp');
-                          setTimeout(() => setCopiedPrompt(null), 2000);
-                        }}
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <a
+                        className="hud-btn hud-btn-primary"
+                        href="https://github.com/seldas/PVS-Open/releases/latest"
+                        target="_blank"
+                        rel="noreferrer"
                       >
-                        <span><strong>Remote MCP (Claude.ai / ChatGPT):</strong> {apiKeyStatus.mcpEndpoint}</span>
-                        <span style={{ color: 'var(--indigo)', fontWeight: 600 }}>{copiedPrompt === 'mcp' ? 'Copied ✓' : 'Copy'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="chip-btn"
-                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12 }}
-                        onClick={() => {
-                          navigator.clipboard?.writeText(apiKeyStatus.openapiUrl).catch(() => {});
-                          setCopiedPrompt('openapi');
-                          setTimeout(() => setCopiedPrompt(null), 2000);
-                        }}
-                      >
-                        <span><strong>ChatGPT Custom GPT OpenAPI:</strong> {apiKeyStatus.openapiUrl}</span>
-                        <span style={{ color: 'var(--indigo)', fontWeight: 600 }}>{copiedPrompt === 'openapi' ? 'Copied ✓' : 'Copy'}</span>
-                      </button>
+                        Download PVS-Open (GitHub Releases) →
+                      </a>
                     </div>
                   </>
                 ) : (
