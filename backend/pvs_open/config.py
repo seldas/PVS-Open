@@ -81,6 +81,7 @@ class Settings:
     frozen: bool
     cloud_mode: bool
     public_url: str | None
+    chatgpt_gpt_url: str | None
     rate_limit_per_min: int
 
 
@@ -103,6 +104,7 @@ def get_settings() -> Settings:
     cloud_mode = os.environ.get("PVS_OPEN_CLOUD_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
     raw_public_url = os.environ.get("PVS_OPEN_PUBLIC_URL", "").strip().rstrip("/")
     public_url = raw_public_url or None
+    chatgpt_gpt_url = os.environ.get("PVS_OPEN_CHATGPT_GPT_URL", "").strip() or None
 
     raw_data_dir = os.environ.get("PVS_OPEN_DATA_DIR", "").strip()
     data_dir = Path(raw_data_dir).expanduser().resolve() if raw_data_dir else default_data_dir.resolve()
@@ -137,5 +139,6 @@ def get_settings() -> Settings:
         frozen=frozen,
         cloud_mode=cloud_mode,
         public_url=public_url,
+        chatgpt_gpt_url=chatgpt_gpt_url,
         rate_limit_per_min=rate_limit,
     )

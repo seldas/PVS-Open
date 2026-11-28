@@ -13,3 +13,5 @@ services:
         sync: false
       - key: OPENFDA_API_KEY
         sync: false
+      - key: PVS_OPEN_CHATGPT_GPT_URL
+        sync: false

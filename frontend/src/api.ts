@@ -32,6 +32,7 @@ export const api = {
       cloud_mode: boolean;
       mcp_endpoint: string;
       openapi_url: string;
+      chatgpt_gpt_url: string | null;
       has_openfda_api_key: boolean;
       masked_key: string | null;
       data_dir: string | null;

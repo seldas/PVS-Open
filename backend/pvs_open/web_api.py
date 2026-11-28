@@ -192,6 +192,9 @@ def create_app() -> FastAPI:
         limit: int = Query(50, ge=1, le=200),
         study_type: str | None = Query(None),
     ) -> dict[str, Any]:
+        # In Cloud Demo Mode, keep every visitor stateless (do not expose a shared public history list)
+        if settings.cloud_mode:
+            return {"studies": []}
         return {"studies": store.list_studies(limit=limit, study_type=study_type)}
 
     @app.get("/api/studies/{study_id}")
@@ -203,6 +206,8 @@ def create_app() -> FastAPI:
 
     @app.delete("/api/studies/{study_id}")
     def delete_study(study_id: str) -> dict[str, Any]:
+        if settings.cloud_mode:
+            raise HTTPException(status_code=403, detail="Deleting studies is disabled in Cloud Demo Mode.")
         deleted = store.delete_study(study_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Study '{study_id}' not found.")
@@ -279,6 +284,7 @@ def create_app() -> FastAPI:
             "cloud_mode": live.cloud_mode,
             "mcp_endpoint": f"{_base_url()}/mcp",
             "openapi_url": f"{_base_url()}/openapi.json",
+            "chatgpt_gpt_url": live.chatgpt_gpt_url,
             "has_openfda_api_key": bool(live.openfda_api_key),
             "masked_key": None if live.cloud_mode else mask_api_key(live.openfda_api_key),
             "data_dir": None if live.cloud_mode else str(live.data_dir),

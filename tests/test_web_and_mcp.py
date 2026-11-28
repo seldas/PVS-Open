@@ -51,9 +51,11 @@ def test_cloud_mode_guards_and_openapi(monkeypatch, tmp_path) -> None:
     assert health["mcp_endpoint"] == "https://pvs-open.example.com/mcp"
     assert health["openapi_url"] == "https://pvs-open.example.com/openapi.json"
 
-    # Cloud mode blocks mutating server API key or writing local MCP files
+    # Cloud mode blocks mutating server API key, deleting studies, or writing local MCP files
     assert client.post("/api/settings/api-key", json={"api_key": "abc"}).status_code == 403
     assert client.post("/api/mcp/register?client=antigravity").status_code == 403
+    assert client.delete("/api/studies/std_nonexistent").status_code == 403
+    assert client.get("/api/studies").json()["studies"] == []
 
     # OpenAPI schema advertises the public server URL for ChatGPT Custom GPT Actions
     schema = client.get("/openapi.json").json()

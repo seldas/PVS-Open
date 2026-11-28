@@ -6,6 +6,12 @@ type Mode = 'disprop' | 'compare' | 'screen' | 'explore' | 'cohort';
 
 const PVS_SPECIALIST_URL = 'https://github.com/seldas/PVS';
 
+const DEMO_PRESETS = [
+  { label: 'Lisinopril vs Losartan · Angioedema', mode: 'compare' as Mode, drug: 'LISINOPRIL', drugB: 'LOSARTAN', event: 'Angioedema' },
+  { label: 'Semaglutide vs Tirzepatide · Gastric Emptying', mode: 'compare' as Mode, drug: 'SEMAGLUTIDE', drugB: 'TIRZEPATIDE', event: 'Impaired gastric emptying' },
+  { label: 'Semaglutide · Drug Pulse', mode: 'explore' as Mode, drug: 'SEMAGLUTIDE', drugB: '', event: '' },
+];
+
 const SAMPLE_PROMPTS = [
   'Compare Lisinopril vs. Losartan for Angioedema',
   'Show me the most reported side effects for Semaglutide in 2025',
@@ -234,12 +240,14 @@ export default function App() {
     cloudMode: boolean;
     mcpEndpoint: string;
     openapiUrl: string;
+    chatgptGptUrl: string | null;
   }>({
     hasKey: false,
     masked: null,
     cloudMode: false,
     mcpEndpoint: '',
     openapiUrl: '',
+    chatgptGptUrl: null,
   });
   const [apiKeyToast, setApiKeyToast] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
@@ -266,6 +274,7 @@ export default function App() {
       cloudMode: cfg.cloud_mode,
       mcpEndpoint: cfg.mcp_endpoint,
       openapiUrl: cfg.openapi_url,
+      chatgptGptUrl: cfg.chatgpt_gpt_url,
     });
     // Only auto-load a study when explicitly deep-linked (?study=...) or requested via selectId.
     // Opening "/" directly (e.g. double-clicking PVS-Open.exe) always shows the Welcome onboarding flow.
@@ -491,7 +500,7 @@ export default function App() {
             </a>
           )}
           <button type="button" className="hud-btn hud-btn-primary" onClick={() => setModalOpen(true)}>
-            ⚙ Settings & Library ({health?.workspace.total_studies ?? 0})
+            {apiKeyStatus.cloudMode ? '✦ Connect AI' : `⚙ Settings & Library (${health?.workspace.total_studies ?? 0})`}
           </button>
         </div>
       </div>
@@ -554,25 +563,59 @@ export default function App() {
           </section>
         ) : !activeStudy ? (
           <>
-            {/* WELCOME SCREEN 1: Intro */}
+            {/* WELCOME SCREEN 1: Intro (Local Onboarding OR Stateless Cloud Demo) */}
             <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
               {() => (
                 <>
-                  <span className="pill-badge pill-cyan">Welcome to PVS-Open</span>
+                  <span className="pill-badge pill-cyan">
+                    {apiKeyStatus.cloudMode ? 'Live Interactive Demo' : 'Welcome to PVS-Open'}
+                  </span>
                   <h1 className="display-title">Ask Your AI.<br />Scroll the Story.</h1>
                   <p className="lead-line">
                     Explore public FDA drug safety reports through natural conversation and calm, one-glance visual screens.
                   </p>
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    <button type="button" className="hud-btn hud-btn-primary" onClick={() => jumpTo(1)}>
-                      Step 1: Connect Your AI ↓
-                    </button>
-                    {studies.length > 0 && (
-                      <button type="button" className="hud-btn" onClick={() => setModalOpen(true)}>
-                        Open Saved Studies ({studies.length})
+                  {apiKeyStatus.cloudMode ? (
+                    <>
+                      <div className="preset-grid" style={{ justifyContent: 'center' }}>
+                        {DEMO_PRESETS.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            className="chip-btn"
+                            onClick={() => runQuery(p.mode, p.drug, p.event, p.drugB)}
+                          >
+                            ✦ {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {apiKeyStatus.chatgptGptUrl && (
+                          <a
+                            className="hud-btn hud-btn-primary"
+                            href={apiKeyStatus.chatgptGptUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Open in ChatGPT →
+                          </a>
+                        )}
+                        <button type="button" className="hud-btn" onClick={() => jumpTo(1)}>
+                          Connect Your AI Tool ↓
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button type="button" className="hud-btn hud-btn-primary" onClick={() => jumpTo(1)}>
+                        Step 1: Connect Your AI ↓
                       </button>
-                    )}
-                  </div>
+                      {studies.length > 0 && (
+                        <button type="button" className="hud-btn" onClick={() => setModalOpen(true)}>
+                          Open Saved Studies ({studies.length})
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </ScrollScreen>
@@ -1295,25 +1338,27 @@ export default function App() {
               </>
             )}
 
-            {/* 3. Saved Studies History */}
-            <div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
-                Saved Studies ({studies.length})
+            {/* 3. Saved Studies History (Local Mode Only — Cloud Demo is stateless) */}
+            {!apiKeyStatus.cloudMode && (
+              <div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
+                  Saved Studies ({studies.length})
+                </div>
+                {studies.length > 0 ? (
+                  <div className="preset-grid" style={{ maxHeight: 190, overflowY: 'auto' }}>
+                    {studies.slice(0, 20).map((st) => (
+                      <button key={st.id} type="button" className="chip-btn" onClick={() => openStudy(st.id)}>
+                        {st.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    No saved studies yet. Ask your AI assistant about any drug to create your first visual story.
+                  </div>
+                )}
               </div>
-              {studies.length > 0 ? (
-                <div className="preset-grid" style={{ maxHeight: 190, overflowY: 'auto' }}>
-                  {studies.slice(0, 20).map((st) => (
-                    <button key={st.id} type="button" className="chip-btn" onClick={() => openStudy(st.id)}>
-                      {st.title}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  No saved studies yet. Ask your AI assistant about any drug to create your first visual story.
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </div>
       )}
