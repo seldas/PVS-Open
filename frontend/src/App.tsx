@@ -1469,26 +1469,77 @@ export default function App() {
                   </ScrollScreen>
 
                   <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
-                    {() => (
-                      <>
-                        <div className="kicker">Cohort Summary</div>
-                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>
-                          {dd.unique_cases_analyzed || 0} Deduplicated Reports
-                        </h2>
-                        <p className="lead-line">
-                          Filtered {dd.version_duplicates_removed || 0} version duplicates from public structured records.
-                        </p>
-                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                          <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
-                            Save Snapshot (.html)
-                          </a>
-                          <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=csv`}>
-                            Download CSV
-                          </a>
-                        </div>
-                        <PublicDisclaimerFooter />
-                      </>
-                    )}
+                    {(inView) => {
+                      const demo = p.demographics || {};
+                      const sexList: any[] = demo.sex || [];
+                      const knownSex = sexList.filter((s) => s.label === 'Female' || s.label === 'Male');
+                      const knownTotal = knownSex.reduce((acc, s) => acc + Number(s.count || 0), 0);
+                      const topSex = knownSex[0];
+                      const topSexPct = topSex && knownTotal > 0 ? Math.round((Number(topSex.count) / knownTotal) * 100) : null;
+                      const comeds: any[] = (p.top_comedications || []).slice(0, 5);
+                      return (
+                        <>
+                          <div className="kicker">Patient Profile &amp; Co-Medications</div>
+                          <div className="trio-grid">
+                            <div className="trio-card">
+                              <div className="trio-num">
+                                {demo.median_age_years != null ? (
+                                  <>
+                                    <CountNum value={demo.median_age_years} active={inView} />y
+                                  </>
+                                ) : (
+                                  'N/A'
+                                )}
+                              </div>
+                              <div className="trio-lbl">Median Age</div>
+                            </div>
+                            <div className="trio-card">
+                              <div className="trio-num">
+                                {topSexPct != null ? (
+                                  <>
+                                    <CountNum value={topSexPct} active={inView} />%
+                                  </>
+                                ) : (
+                                  'N/A'
+                                )}
+                              </div>
+                              <div className="trio-lbl">{topSex ? `${topSex.label} (of known sex)` : 'Sex Reported'}</div>
+                            </div>
+                            <div className="trio-card">
+                              <div className="trio-num">
+                                <CountNum value={dd.unique_cases_analyzed || 0} active={inView} />
+                              </div>
+                              <div className="trio-lbl">
+                                Sampled (of {Number(dd.total_matching_openfda || 0).toLocaleString()})
+                              </div>
+                            </div>
+                          </div>
+                          {comeds.length > 0 && (
+                            <div style={{ maxWidth: 640 }}>
+                              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700, marginBottom: 8 }}>
+                                Commonly Co-Reported Medications
+                              </div>
+                              <div className="preset-grid" style={{ justifyContent: 'center' }}>
+                                {comeds.map((m: any) => (
+                                  <span key={m.name} className="chip-btn" style={{ cursor: 'default' }}>
+                                    {m.name} <strong style={{ color: 'var(--indigo)', marginLeft: 4 }}>{m.count}</strong>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                            <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                              Save Snapshot (.html)
+                            </a>
+                            <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=csv`}>
+                              Download CSV
+                            </a>
+                          </div>
+                          <PublicDisclaimerFooter />
+                        </>
+                      );
+                    }}
                   </ScrollScreen>
                 </>
               );
