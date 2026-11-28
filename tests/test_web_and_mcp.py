@@ -83,6 +83,7 @@ def test_mcp_tools_registered() -> None:
         "openfda_export_study",
         "openfda_rerun_diff",
         "openfda_compare_drugs",
+        "openfda_emerging_signals",
         "openfda_open_dashboard",
     }
     assert expected.issubset(tool_names)

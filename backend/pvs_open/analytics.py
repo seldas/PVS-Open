@@ -1127,3 +1127,211 @@ def compare_drugs(
         "result_b": res_b,
     }
 
+
+def analyze_emerging_signals(
+    client: OpenFDAClient,
+    drug: str,
+    recent_from: str = "2025-01-01",
+    recent_to: str = "2025-12-31",
+    prior_from: str = "2023-01-01",
+    prior_to: str = "2024-12-31",
+    suspect_only: bool = True,
+    top_n: int = 15,
+) -> dict[str, Any]:
+    """
+    Detect emerging and surging adverse event reporting patterns for a drug by comparing
+    a Recent Window against a Prior Baseline Window, with 100% verifiable openFDA API
+    and FDA SPL label provenance (zero hallucination).
+    """
+    capped_n = min(max(5, top_n), 25)
+    qf_recent = QueryFilter(date_from=recent_from, date_to=recent_to, suspect_only=suspect_only)
+    qf_prior = QueryFilter(date_from=prior_from, date_to=prior_to, suspect_only=suspect_only)
+
+    drug_clause = build_drug_clause(drug, suspect_only=suspect_only)
+    recent_filter_clauses = build_filter_clauses(qf_recent)
+    prior_filter_clauses = build_filter_clauses(qf_prior)
+
+    recent_drug_search = combine_clauses([drug_clause] + recent_filter_clauses)
+    prior_drug_search = combine_clauses([drug_clause] + prior_filter_clauses)
+    recent_bg_search = combine_clauses(recent_filter_clauses)
+
+    recent_drug_total = client.count_total(recent_drug_search)
+    prior_drug_total = client.count_total(prior_drug_search)
+    recent_db_total = client.count_total(recent_bg_search)
+
+    recent_pts = client.count_field("patient.reaction.reactionmeddrapt.exact", search=recent_drug_search, limit=capped_n)
+    prior_pts = client.count_field("patient.reaction.reactionmeddrapt.exact", search=prior_drug_search, limit=100)
+    prior_map: dict[str, int] = {str(r["term"]).upper(): int(r["count"]) for r in prior_pts}
+
+    # Fetch FDA SPL labels once and capture exact provenance + verbatim excerpts for AI wording check
+    labels = client.fetch_drug_labels(drug, limit=3)
+    label_source: dict[str, Any] | None = None
+    bw_text = ""
+    warn_text = ""
+    ar_text = ""
+    if labels:
+        first = labels[0]
+        ofda = first.get("openfda") or {}
+        label_source = {
+            "brand_name": (ofda.get("brand_name") or [None])[0],
+            "generic_name": (ofda.get("generic_name") or [None])[0],
+            "manufacturer": (ofda.get("manufacturer_name") or [None])[0],
+            "set_id": first.get("set_id"),
+            "effective_time": first.get("effective_time"),
+        }
+        bw_text = " ".join(" ".join(lb.get("boxed_warning", [])) for lb in labels)
+        warn_text = " ".join(
+            " ".join(lb.get("warnings_and_cautions", []) + lb.get("warnings", []))
+            for lb in labels
+        )
+        ar_text = " ".join(" ".join(lb.get("adverse_reactions", [])) for lb in labels)
+
+    # Compact verbatim excerpts from the primary label so AI can verify wording variants without hallucinating
+    def _clip(text: str, limit: int = 1600) -> str:
+        clean = re.sub(r"\s+", " ", text).strip()
+        return clean[:limit]
+
+    events: list[dict[str, Any]] = []
+    for row in recent_pts:
+        pt = str(row["term"])
+        recent_cnt = int(row["count"])
+        prior_cnt = prior_map.get(pt.upper(), 0)
+
+        recent_share = (recent_cnt / recent_drug_total * 100.0) if recent_drug_total > 0 else 0.0
+        prior_share = (prior_cnt / prior_drug_total * 100.0) if prior_drug_total > 0 else 0.0
+
+        if prior_share > 0:
+            share_ratio: float | None = _round(recent_share / prior_share, 2)
+        elif recent_cnt > 0 and prior_drug_total > 0:
+            share_ratio = None  # Absent from prior Top 100 baseline
+        else:
+            share_ratio = None
+
+        # Live 2x2 disproportionality in the recent window
+        ev_clause = build_event_clause(pt)
+        recent_ev_total = client.count_total(combine_clauses([ev_clause] + recent_filter_clauses))
+        metrics = compute_2x2_metrics(recent_cnt, recent_drug_total, recent_ev_total, recent_db_total)
+
+        # Deterministic FDA label exact/UK-US check
+        if not labels:
+            labeled_status = "LABEL_NOT_FOUND"
+        else:
+            pt_re = re.compile("|".join(re.escape(v) for v in _pt_search_variants(pt)), re.IGNORECASE)
+            if pt_re.search(bw_text):
+                labeled_status = "BOXED_WARNING"
+            elif pt_re.search(warn_text):
+                labeled_status = "LABELED_WARNING"
+            elif pt_re.search(ar_text):
+                labeled_status = "LABELED_ADVERSE_REACTION"
+            else:
+                labeled_status = "UNLABELED"
+
+        is_surging = bool(
+            (share_ratio is not None and share_ratio >= 1.5 and recent_cnt >= 20)
+            or (prior_cnt == 0 and recent_cnt >= 20)
+        )
+        is_unmatched = labeled_status == "UNLABELED"
+
+        if is_unmatched and prior_cnt == 0 and metrics["signal_detected"]:
+            category = "NEWLY_EMERGING"
+        elif is_surging and metrics["signal_detected"]:
+            category = "SURGING"
+        elif is_unmatched and metrics["signal_detected"]:
+            category = "UNMATCHED_CHECK_WORDING"
+        else:
+            category = "ESTABLISHED"
+
+        events.append(
+            {
+                "event_pt": pt,
+                "category": category,
+                "recent_count": recent_cnt,
+                "prior_count": prior_cnt,
+                "recent_share_pct": _round(recent_share, 2),
+                "prior_share_pct": _round(prior_share, 2),
+                "share_ratio": share_ratio,
+                "recent_ror": metrics["ror"],
+                "recent_ror_ci_95": metrics["ror_ci_95"],
+                "recent_ic025": metrics["ic025"],
+                "signal_detected": metrics["signal_detected"],
+                "signal_strength": metrics["signal_strength"],
+                "labeled_status": labeled_status,
+            }
+        )
+
+    surging_list = sorted(
+        [e for e in events if e["category"] in ("SURGING", "NEWLY_EMERGING")],
+        key=lambda x: (
+            1 if x["prior_count"] == 0 else 0,
+            x["share_ratio"] if x["share_ratio"] is not None else 999.0,
+            x["recent_count"],
+        ),
+        reverse=True,
+    )
+    unmatched_list = sorted(
+        [e for e in events if e["labeled_status"] == "UNLABELED" and e["signal_detected"]],
+        key=lambda x: (x["recent_ic025"] if x["recent_ic025"] is not None else -999.0, x["recent_count"]),
+        reverse=True,
+    )
+
+    # Reproducible, key-free public openFDA URLs for 100% audit provenance
+    from pvs_open.openfda_client import OPENFDA_EVENT_URL, OPENFDA_LABEL_URL
+    from urllib.parse import quote
+
+    clean_drug = drug.strip().upper()
+    enc_drug = quote(clean_drug, safe=" -/")
+    label_query_url = (
+        f'{OPENFDA_LABEL_URL}?search=openfda.generic_name.exact:"{enc_drug}"'
+        f'+openfda.substance_name.exact:"{enc_drug}"+openfda.brand_name.exact:"{enc_drug}"&limit=3'
+    )
+
+    provenance = {
+        "source_system": "openFDA Public API (FAERS drug/event + SPL drug/label)",
+        "windows": {
+            "recent": {"from": recent_from, "to": recent_to, "drug_total_reports": recent_drug_total, "db_total_reports": recent_db_total},
+            "prior": {"from": prior_from, "to": prior_to, "drug_total_reports": prior_drug_total},
+        },
+        "label_source": label_source,
+        "verifiable_urls": {
+            "recent_top_events": f"{OPENFDA_EVENT_URL}?search={recent_drug_search}&count=patient.reaction.reactionmeddrapt.exact&limit={capped_n}",
+            "prior_top_events": f"{OPENFDA_EVENT_URL}?search={prior_drug_search}&count=patient.reaction.reactionmeddrapt.exact&limit=100",
+            "fda_label_spl": label_query_url,
+        },
+        "grounding_rule": (
+            "ZERO-HALLUCINATION RULE: Cite ONLY exact counts, ratios, MedDRA PTs, SPL set_id, and verbatim "
+            "label excerpts returned in this payload. When classifying an unmatched PT as a 'Wording Variant' "
+            "vs 'Truly New/Unlabeled', quote the exact matching phrase from `verbatim_label_excerpts` or state "
+            "explicitly that no matching wording appears in the sampled SPL sections."
+        ),
+    }
+
+    return {
+        "study_type": "emerging_signals",
+        "drug": drug,
+        "filters": {
+            "recent_from": recent_from,
+            "recent_to": recent_to,
+            "prior_from": prior_from,
+            "prior_to": prior_to,
+            "suspect_only": suspect_only,
+        },
+        "public_data_notice": PUBLIC_DATA_NOTICE,
+        "totals": {
+            "recent_drug_reports": recent_drug_total,
+            "prior_drug_reports": prior_drug_total,
+            "screened_recent_pts": len(events),
+            "newly_emerging_count": sum(1 for e in events if e["category"] == "NEWLY_EMERGING"),
+            "surging_count": sum(1 for e in events if e["category"] == "SURGING"),
+            "unmatched_label_count": len(unmatched_list),
+        },
+        "surging_events": surging_list,
+        "unmatched_events": unmatched_list,
+        "all_screened_events": events,
+        "verbatim_label_excerpts": {
+            "boxed_warning": _clip(bw_text, 1000),
+            "warnings": _clip(warn_text, 2200),
+            "adverse_reactions": _clip(ar_text, 2200),
+        },
+        "provenance": provenance,
+    }
+

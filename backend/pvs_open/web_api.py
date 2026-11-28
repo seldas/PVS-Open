@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from pvs_open import __version__
 from pvs_open.analytics import (
     analyze_cohort,
+    analyze_emerging_signals,
     check_drug_label,
     compare_drugs,
     explore_drug,
@@ -95,6 +96,16 @@ class CompareDrugsRequest(FilterPayload):
 
 class ApiKeyUpdateRequest(BaseModel):
     api_key: str | None = None
+
+
+class EmergingSignalsRequest(BaseModel):
+    drug: str
+    recent_from: str = "2025-01-01"
+    recent_to: str = "2025-12-31"
+    prior_from: str = "2023-01-01"
+    prior_to: str = "2024-12-31"
+    suspect_only: bool = True
+    top_n: int = 15
 
 
 def create_app() -> FastAPI:
@@ -405,6 +416,29 @@ def create_app() -> FastAPI:
             event_pt=req.event_pt,
             filters=qf.to_dict(),
             summary=result["comparison"],
+            payload=result,
+        )
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
+
+    @app.post("/api/emerging-signals")
+    def api_emerging_signals(req: EmergingSignalsRequest) -> dict[str, Any]:
+        result = analyze_emerging_signals(
+            client,
+            drug=req.drug,
+            recent_from=req.recent_from,
+            recent_to=req.recent_to,
+            prior_from=req.prior_from,
+            prior_to=req.prior_to,
+            suspect_only=req.suspect_only,
+            top_n=req.top_n,
+        )
+        saved = store.save_study(
+            study_type="emerging_signals",
+            title=f"Emerging Radar: {req.drug} ({req.recent_from[:4]} vs {req.prior_from[:4]}-{req.prior_to[:4]})",
+            drug=req.drug,
+            event_pt=None,
+            filters=result["filters"],
+            summary=result["totals"],
             payload=result,
         )
         return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}

@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover - compatibility with mcp 1.x
 from pvs_open import __version__
 from pvs_open.analytics import (
     analyze_cohort,
+    analyze_emerging_signals,
     check_drug_label,
     compare_drugs,
     explore_drug,
@@ -505,6 +506,51 @@ def openfda_compare_drugs(
         {
             "study_id": saved["id"],
             "dashboard_url": _dashboard_url(settings.host, settings.port, saved["id"], ensure_running=True),
+            **result,
+        }
+    )
+
+
+@mcp.tool()
+def openfda_emerging_signals(
+    drug: str,
+    recent_from: str = "2025-01-01",
+    recent_to: str = "2025-12-31",
+    prior_from: str = "2023-01-01",
+    prior_to: str = "2024-12-31",
+    suspect_only: bool = True,
+    top_n: int = 15,
+) -> str:
+    """
+    Zero-hallucination Emerging AE Radar: compares a drug's Recent Window vs. Prior Baseline Window
+    in live openFDA FAERS to identify surging reporting shares and events not exact-matched in the FDA SPL label.
+    Returns exact counts, share-surge ratios, recent ROR/IC025, verifiable openFDA query URLs, SPL set_id,
+    and verbatim FDA label excerpts so you can accurately distinguish wording variants from truly new signals.
+    """
+    settings, store, client = _runtime()
+    result = analyze_emerging_signals(
+        client,
+        drug=drug,
+        recent_from=recent_from,
+        recent_to=recent_to,
+        prior_from=prior_from,
+        prior_to=prior_to,
+        suspect_only=suspect_only,
+        top_n=top_n,
+    )
+    saved = store.save_study(
+        study_type="emerging_signals",
+        title=f"Emerging Radar: {drug} ({recent_from[:4]} vs {prior_from[:4]}-{prior_to[:4]})",
+        drug=drug,
+        event_pt=None,
+        filters=result["filters"],
+        summary=result["totals"],
+        payload=result,
+    )
+    return _to_json(
+        {
+            "study_id": saved["id"],
+            "dashboard_url": _dashboard_url(settings.host, settings.port, saved["id"], ensure_running=True, settings=settings),
             **result,
         }
     )

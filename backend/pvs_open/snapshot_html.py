@@ -145,6 +145,73 @@ def _build_screens_html(study: dict[str, Any]) -> list[str]:
                 f'<div class="kicker">{drug}</div><h2 class="display-title" style="font-size:clamp(26px,4vw,42px)">{heading}</h2><div class="bars-box">{bars}</div>'
             )
 
+    elif stype == "emerging_signals":
+        totals = payload.get("totals") or {}
+        prov = payload.get("provenance") or {}
+        wins = prov.get("windows") or {}
+        rw = wins.get("recent") or {}
+        pw = wins.get("prior") or {}
+        lbl_src = prov.get("label_source") or {}
+        urls = prov.get("verifiable_urls") or {}
+
+        screens.append(
+            f"""
+            <span class="pill pill-cyan">Emerging AE Radar</span>
+            <div class="kicker">{html.escape(str(rw.get('from','')))}..{html.escape(str(rw.get('to','')))} vs {html.escape(str(pw.get('from','')))}..{html.escape(str(pw.get('to','')))}</div>
+            <h1 class="display-title">{drug}</h1>
+            <div class="trio">
+              <div class="trio-card"><div class="trio-num">{int(totals.get('newly_emerging_count') or 0)}</div><div class="trio-lbl">Newly Emerging</div></div>
+              <div class="trio-card"><div class="trio-num">{int(totals.get('surging_count') or 0)}</div><div class="trio-lbl">Surging Share</div></div>
+              <div class="trio-card"><div class="trio-num">{int(totals.get('unmatched_label_count') or 0)}</div><div class="trio-lbl">Unmatched in Label</div></div>
+            </div>
+            <div class="meta-line">Snapshot {study_id} · Captured {created_at[:10]}</div>
+            """
+        )
+        surging = (payload.get("surging_events") or [])[:5]
+        if surging:
+            max_s = max([1] + [int(x.get("recent_count") or 0) for x in surging])
+            bar_chunks: list[str] = []
+            for x in surging:
+                sr = x.get("share_ratio")
+                sr_txt = f"{sr}x share" if sr is not None else "New in Top 100"
+                rc = int(x.get("recent_count") or 0)
+                bar_chunks.append(
+                    f'<div class="bar-row"><div class="bar-head"><span>{html.escape(str(x.get("event_pt")))}</span>'
+                    f'<span>{rc:,} ({sr_txt})</span></div>'
+                    f'<div class="bar-track"><div class="bar-fill" style="width:{max(5, round(rc / max_s * 100))}%"></div></div></div>'
+                )
+            bars = "".join(bar_chunks)
+            screens.append(f'<div class="kicker">{drug}</div><h2 class="display-title" style="font-size:clamp(26px,4vw,42px)">Surging Reporting Share</h2><div class="bars-box">{bars}</div>')
+
+        unmatched = (payload.get("unmatched_events") or [])[:5]
+        if unmatched:
+            max_u = max([1] + [int(x.get("recent_count") or 0) for x in unmatched])
+            bars_u = "".join(
+                f'<div class="bar-row"><div class="bar-head"><span>{html.escape(str(x.get("event_pt")))}</span>'
+                f'<span>{int(x.get("recent_count") or 0):,} · ROR {x.get("recent_ror","—")}x</span></div>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{max(5, round(int(x.get("recent_count") or 0) / max_u * 100))}%"></div></div></div>'
+                for x in unmatched
+            )
+            screens.append(f'<div class="kicker">{drug}</div><h2 class="display-title" style="font-size:clamp(26px,4vw,42px)">Not Directly Matched in Label</h2><div class="bars-box">{bars_u}</div>')
+
+        spl_info = (
+            f"FDA SPL Reference: {html.escape(str(lbl_src.get('brand_name') or lbl_src.get('generic_name') or drug))} · set_id: {html.escape(str(lbl_src.get('set_id') or 'N/A'))} · effective: {html.escape(str(lbl_src.get('effective_time') or 'N/A'))}"
+            if lbl_src
+            else "FDA SPL label reference unavailable."
+        )
+        links = " · ".join(
+            f'<a href="{html.escape(str(u))}" target="_blank" rel="noreferrer" style="color:#4f46e5;font-weight:600">{html.escape(label)}</a>'
+            for label, u in [
+                ("Verify Recent FAERS JSON ↗", urls.get("recent_top_events")),
+                ("Verify Prior Baseline JSON ↗", urls.get("prior_top_events")),
+                ("Verify FDA SPL Label JSON ↗", urls.get("fda_label_spl")),
+            ]
+            if u
+        )
+        screens.append(
+            f'<div class="kicker">100% Verifiable Data Provenance</div><div class="quote">{spl_info}<br/><br/>{links}</div>'
+        )
+
     elif stype == "event_exploration":
         totals = payload.get("totals") or {}
         screens.append(

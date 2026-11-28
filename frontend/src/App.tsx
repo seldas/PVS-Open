@@ -1236,6 +1236,173 @@ export default function App() {
               );
             })()}
 
+            {/* 4C) EMERGING AE RADAR STORY (WITH 100% VERIFIABLE OPENFDA PROVENANCE) */}
+            {activeStudy.study_type === 'emerging_signals' && (() => {
+              const p = activeStudy.payload;
+              const t = p.totals || {};
+              const prov = p.provenance || {};
+              const wins = prov.windows || {};
+              const rw = wins.recent || {};
+              const pw = wins.prior || {};
+              const lbl = prov.label_source;
+              const urls = prov.verifiable_urls || {};
+              const surging: any[] = (p.surging_events || []).slice(0, 5);
+              const unmatched: any[] = (p.unmatched_events || []).slice(0, 5);
+              return (
+                <>
+                  <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(1)}>
+                    {(inView) => (
+                      <>
+                        <span className="pill-badge pill-cyan">Emerging AE Radar</span>
+                        <div className="kicker">
+                          {rw.from}..{rw.to} vs. {pw.from}..{pw.to}
+                        </div>
+                        <h1 className="display-title">{activeStudy.drug}</h1>
+                        <div className="trio-grid">
+                          <div className="trio-card">
+                            <div className="trio-num"><CountNum value={t.newly_emerging_count ?? 0} active={inView} /></div>
+                            <div className="trio-lbl">Newly Emerging</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num"><CountNum value={t.surging_count ?? 0} active={inView} /></div>
+                            <div className="trio-lbl">Surging Share (≥1.5x)</div>
+                          </div>
+                          <div className="trio-card">
+                            <div className="trio-num"><CountNum value={t.unmatched_label_count ?? 0} active={inView} /></div>
+                            <div className="trio-lbl">Unmatched in Label</div>
+                          </div>
+                        </div>
+                        <p className="lead-line">
+                          Comparing {Number(t.recent_drug_reports || 0).toLocaleString()} recent reports against{' '}
+                          {Number(t.prior_drug_reports || 0).toLocaleString()} prior baseline reports.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-1" index={1} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(2)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Growing Faster Than Baseline</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>
+                          Surging Reporting Share
+                        </h2>
+                        {surging.length > 0 ? (
+                          <div className="bars-stage">
+                            {surging.map((row: any, i: number) => {
+                              const maxC = Math.max(1, ...surging.map((x: any) => Number(x.recent_count || 0)));
+                              const pct = Math.max(6, Math.round((Number(row.recent_count || 0) / maxC) * 100));
+                              return (
+                                <div
+                                  key={`${row.event_pt}-${i}`}
+                                  className="bar-row clickable"
+                                  onClick={() => runQuery('disprop', activeStudy.drug || '', row.event_pt)}
+                                >
+                                  <div className="bar-head">
+                                    <span>{row.event_pt}</span>
+                                    <span style={{ color: 'var(--indigo)', fontVariantNumeric: 'tabular-nums' }}>
+                                      {Number(row.recent_count).toLocaleString()} ·{' '}
+                                      {row.share_ratio != null ? `${row.share_ratio}x share` : 'New in Top 100'}
+                                    </span>
+                                  </div>
+                                  <div className="bar-track">
+                                    <div className="bar-fill" style={{ width: inView ? `${pct}%` : '0%' }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="lead-line">No events surged ≥1.5x in reporting share during this window.</p>
+                        )}
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-2" index={2} activeChapter={activeChapter} showNextCue onNext={() => jumpTo(3)}>
+                    {(inView) => (
+                      <>
+                        <div className="kicker">Not Directly Matched in Label Text</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(28px, 4.5vw, 44px)' }}>
+                          Unmatched & Check Wording
+                        </h2>
+                        {unmatched.length > 0 ? (
+                          <div className="bars-stage">
+                            {unmatched.map((row: any, i: number) => {
+                              const maxC = Math.max(1, ...unmatched.map((x: any) => Number(x.recent_count || 0)));
+                              const pct = Math.max(6, Math.round((Number(row.recent_count || 0) / maxC) * 100));
+                              return (
+                                <div
+                                  key={`${row.event_pt}-${i}`}
+                                  className="bar-row clickable"
+                                  onClick={() => runQuery('disprop', activeStudy.drug || '', row.event_pt)}
+                                >
+                                  <div className="bar-head">
+                                    <span>{row.event_pt}</span>
+                                    <span style={{ color: 'var(--rose)', fontVariantNumeric: 'tabular-nums' }}>
+                                      {Number(row.recent_count).toLocaleString()} · ROR {row.recent_ror ?? '—'}x
+                                    </span>
+                                  </div>
+                                  <div className="bar-track">
+                                    <div className="bar-fill" style={{ width: inView ? `${pct}%` : '0%' }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="lead-line">All top recent patterns were directly matched in the FDA label text.</p>
+                        )}
+                        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: 0 }}>
+                          Some terms may use different wording than the FDA label (e.g. “impaired” vs “delayed”). Check AI synthesis for verbatim label quotes.
+                        </p>
+                      </>
+                    )}
+                  </ScrollScreen>
+
+                  <ScrollScreen id="chapter-3" index={3} activeChapter={activeChapter}>
+                    {() => (
+                      <>
+                        <div className="kicker">100% Verifiable Data Provenance</div>
+                        <h2 className="display-title" style={{ fontSize: 'clamp(26px, 4.2vw, 40px)' }}>
+                          Audit Raw FDA Sources
+                        </h2>
+                        <div className="quote-glass">
+                          <div>
+                            <strong>FDA SPL Label Reference:</strong>{' '}
+                            {lbl
+                              ? `${lbl.brand_name || lbl.generic_name || activeStudy.drug} · set_id: ${lbl.set_id || 'N/A'} · effective: ${lbl.effective_time || 'N/A'}`
+                              : 'Unavailable'}
+                          </div>
+                          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+                            {urls.recent_top_events && (
+                              <a className="chip-btn" href={urls.recent_top_events} target="_blank" rel="noreferrer">
+                                Verify Recent FAERS JSON ↗
+                              </a>
+                            )}
+                            {urls.prior_top_events && (
+                              <a className="chip-btn" href={urls.prior_top_events} target="_blank" rel="noreferrer">
+                                Verify Prior Baseline JSON ↗
+                              </a>
+                            )}
+                            {urls.fda_label_spl && (
+                              <a className="chip-btn" href={urls.fda_label_spl} target="_blank" rel="noreferrer">
+                                Verify FDA SPL Label JSON ↗
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                          Save Verifiable Snapshot (.html)
+                        </a>
+                        <PublicDisclaimerFooter />
+                      </>
+                    )}
+                  </ScrollScreen>
+                </>
+              );
+            })()}
+
             {/* 5) COHORT & ONSET TIMING STORY */}
             {activeStudy.study_type === 'cohort_analysis' && (() => {
               const p = activeStudy.payload;
