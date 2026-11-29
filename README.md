@@ -1,5 +1,26 @@
 # PVS-Open
 
+<details>
+<summary><strong>Changelog — Latest: v0.2.0 (AI-Native Interactive Query Co-Pilot &amp; Full Streaming Export)</strong></summary>
+
+### v0.2.0
+- **Two-Phase Interactive Querying (Preflight → Confirm → Execute)**:
+  - Added `openfda_preflight_query` and `openfda_resolve_terms` to check step-by-step hit counts, catch zero-hit bottlenecks, resolve brand vs. active-substance scope, and suggest real MedDRA Preferred Terms before pulling full data.
+  - Added `openfda_run_query` for flexible multi-filter FAERS queries and custom `group_by` aggregations.
+- **Broad-Query & Token-Budget Guardrails**:
+  - Automatically pauses overly broad raw-case queries (>5,000 matches or unanchored filters) with a clear explanation, narrowing suggestions, and an explicit user-confirmed override path.
+  - Strictly caps chat and UI previews at 5 items to stay fast and token-efficient.
+- **100% Untruncated Streaming Export (CSV & JSON)**:
+  - Instant 5-row preview decoupled from full streaming export using openFDA's maximum `limit=1000` page size and automatic binary `receivedate` sharding above the 25,000-record `skip` window.
+  - Smart free openFDA API key detection & 2-step setup guide before large downloads, with automatic smooth pacing (~1.55s/page) and `Retry-After` 429 backoff if proceeding without a key.
+- **Minimalist Custom Query Web View**:
+  - Clean single-screen layout displaying **Query Logic** (plain explanation + filter pills + copyable exact openFDA API URL), **Result Preview (max 5 items)**, and **Download All (CSV / JSON / Snapshot HTML)**.
+
+### v0.1.0
+- Initial public release with 15 openFDA FAERS & SPL MCP tools, scroll-animated Web Companion, standalone Windows `PVS-Open.exe`, 1-click Antigravity & ChatGPT / Codex setup, and `#PVS-Open --help` onboarding.
+
+</details>
+
 **Ask your AI assistant about FDA medication safety reports — and explore the answer as a calm, visual story.**
 
 Instead of digging through complicated government tables, simply ask a question in plain English and scroll through the answer one clear screen at a time.
