@@ -887,12 +887,43 @@ def export_study_to_csv(study: dict[str, Any]) -> str:
                 c.get("action_drug"), c.get("rechallenge"), c.get("reporter"),
                 "; ".join(c.get("reactions", [])), "; ".join(c.get("comedications", [])),
             ])
+    elif study.get("study_type") == "custom_query":
+        all_items = payload.get("all_items") or []
+        if all_items and isinstance(all_items[0], dict):
+            headers = list(all_items[0].keys())
+            writer.writerow(headers)
+            for row in all_items:
+                writer.writerow([row.get(h, "") for h in headers])
+        else:
+            writer.writerow(["Message"])
+            writer.writerow(["No matching records found."])
     else:
         writer.writerow(["Key", "Value"])
         for k, v in (study.get("summary") or {}).items():
             writer.writerow([k, v])
 
     return buf.getvalue()
+
+
+def export_study_to_json(study: dict[str, Any]) -> str:
+    """Export a saved study as clean, formatted JSON (including full dataset rows for custom queries)."""
+    import json
+
+    payload = study.get("payload", {})
+    if study.get("study_type") == "custom_query":
+        doc = {
+            "study_id": study.get("id"),
+            "title": study.get("title"),
+            "created_at": study.get("created_at"),
+            "plain_explanation": payload.get("plain_explanation"),
+            "api_url": payload.get("api_url"),
+            "query_spec": payload.get("query_spec"),
+            "totals": payload.get("totals"),
+            "items": payload.get("all_items") or [],
+            "public_data_notice": PUBLIC_DATA_NOTICE,
+        }
+        return json.dumps(doc, indent=2, ensure_ascii=False)
+    return json.dumps(study, indent=2, ensure_ascii=False)
 
 
 def export_study_to_markdown(study: dict[str, Any]) -> str:
@@ -957,6 +988,26 @@ def export_study_to_markdown(study: dict[str, Any]) -> str:
             f"- **Median Time-to-Onset**: {tto.get('median_days')} days (IQR: {tto.get('q1_days')} - {tto.get('q3_days')} days, n={tto.get('valid_n')})",
             "",
         ]
+
+    elif stype == "custom_query":
+        totals = payload.get("totals") or {}
+        lines += [
+            "## Query Logic",
+            f"- **Plain Explanation**: {payload.get('plain_explanation') or 'N/A'}",
+            f"- **openFDA API URL**: `{payload.get('api_url') or 'N/A'}`",
+            f"- **Total Matching in FAERS**: {totals.get('total_matching_reports', 0):,} (Fetched: {totals.get('fetched_items', 0):,})",
+            "",
+        ]
+        preview = payload.get("preview_items") or []
+        cols = payload.get("columns") or []
+        if preview and cols:
+            lines.append("## Result Preview (Top 5)")
+            lines.append("")
+            lines.append("| " + " | ".join(c["label"] for c in cols) + " |")
+            lines.append("|" + "|".join("---" for _ in cols) + "|")
+            for row in preview[:5]:
+                lines.append("| " + " | ".join(str(row.get(c["key"], "")) for c in cols) + " |")
+            lines.append("")
 
     return "\n".join(lines)
 

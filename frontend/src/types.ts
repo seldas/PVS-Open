@@ -8,7 +8,8 @@ export interface StudyMeta {
     | 'cohort_analysis'
     | 'temporal_diff'
     | 'drug_comparison'
-    | 'emerging_signals';
+    | 'emerging_signals'
+    | 'custom_query';
   title: string;
   drug: string | null;
   event_pt: string | null;

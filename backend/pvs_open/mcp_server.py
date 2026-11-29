@@ -24,6 +24,7 @@ from pvs_open.analytics import (
     explore_drug,
     explore_event,
     export_study_to_csv,
+    export_study_to_json,
     export_study_to_markdown,
     rerun_and_diff_study,
     run_disproportionality,
@@ -31,23 +32,31 @@ from pvs_open.analytics import (
 )
 from pvs_open.config import get_settings, is_frozen
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
+from pvs_open.query_copilot import CustomQuerySpec, preflight_query, resolve_terms, run_custom_query
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 from pvs_open.storage import StudyStore
 
 mcp = _MCPServer(
     "PVS-Open",
     instructions=(
-        "AI-native public openFDA FAERS pharmacovigilance explorer. "
-        "Note: Public openFDA data excludes clinical narratives; focus on structured epidemiology, "
-        "2x2 disproportionality (ROR, PRR, IC025, Chi2), SPL label cross-checking, "
-        "time-to-onset (TTO), emerging reporting patterns, and head-to-head drug comparisons. "
+        "AI-native public openFDA FAERS query and exploration companion. "
+        "Note: Public openFDA data excludes clinical narratives; focus on structured queries, "
+        "exact API provenance, disproportionality, SPL label cross-checking, and cohort summaries. "
+        "INTERACTIVE PRE-FLIGHT & TOKEN-BUDGET PROTOCOL (CRITICAL): "
+        "When the user gives a vague, overly broad, multi-filter, conversational/fuzzy, or potentially ambiguous query "
+        "(e.g., everyday symptom wording, brand name vs generic ingredient, multiple filters, or queries likely matching >5,000 cases), "
+        "call `openfda_preflight_query` (or `openfda_resolve_terms`) FIRST instead of guessing or pulling raw cases. "
+        "During pre-flight, present ONLY a concise 3-6 bullet confirmation summary (hit count, any 0-hit "
+        "bottleneck or too-broad warning, suggested standard MedDRA PTs / drug scope options, and narrowing choices) and WAIT "
+        "for the user to confirm before calling `openfda_run_query` or heavy analytical tools. "
+        "Never dump detailed tables or verbose results before user confirmation. "
+        "Exception: if the user explicitly asks for a direct run on a specific drug/event (e.g. 'directly run ROR for X and Y'), "
+        "skip pre-flight and execute immediately. "
         "HELP COMMAND TRIGGER: Whenever the user types `#PVS-Open`, `#PVS-Open --help`, `pvs-open --help`, "
         "`pvs-open help`, or asks what PVS-Open can do, immediately call `openfda_help` and present its "
         "overview and guided starter questions in English (unless the user explicitly asks for another language). "
-        "IMPORTANT PRESENTATION RULE: Every analytical tool returns a live `dashboard_url` "
-        "(e.g. http://127.0.0.1:8788/?study=std_...). You MUST always include the clickable "
-        "`dashboard_url` in your response so the user can immediately view the interactive "
-        "Scroll Animation visual report or export an offline HTML snapshot."
+        "IMPORTANT PRESENTATION RULE: Every executed analytical or custom query tool returns a live `dashboard_url` "
+        "(e.g. http://127.0.0.1:8788/?study=std_...). Always include the clickable `dashboard_url` in your final response."
     ),
 )
 
@@ -143,12 +152,13 @@ def openfda_help() -> str:
         f"[Open Visual Companion]({base_url})\n"
         f"{recent_lines}\n"
         "### What I Can Help You Explore\n"
-        "1. **Medication Overview** — Top reported side effects, reporting countries, and trends for any drug.\n"
-        "2. **Side-by-Side Comparison (VS)** — Compare two medications on the same side effect and see how their FDA labels differ.\n"
-        "3. **Emerging Safety Radar** — Spot side effects that have recently surged compared to prior years, with verifiable links back to raw FDA data.\n"
-        "4. **Side Effect Reverse Lookup** — Start from a side effect and see which medications are most frequently reported with it.\n"
-        "5. **Onset Timing & Patient Profile** — See how many days after starting a medication an event is typically reported, plus patient age, sex split, and common co-medications.\n"
-        "6. **Re-check & Track Changes** — Re-run any saved study to see what changed in newer FDA data.\n\n"
+        "1. **Interactive Guided Querying (Pre-flight → Confirm → Export)** — Describe any multi-filter FAERS query in plain language; I'll pre-check counts, catch mismatched terms, confirm scope with you first, then deliver the exact openFDA API URL, top-5 preview, and full CSV/JSON download.\n"
+        "2. **Medication Overview** — Top reported side effects, reporting countries, and trends for any drug.\n"
+        "3. **Side-by-Side Comparison (VS)** — Compare two medications on the same side effect and see how their FDA labels differ.\n"
+        "4. **Emerging Safety Radar** — Spot side effects that have recently surged compared to prior years, with verifiable links back to raw FDA data.\n"
+        "5. **Side Effect Reverse Lookup** — Start from a side effect and see which medications are most frequently reported with it.\n"
+        "6. **Onset Timing & Patient Profile** — See how many days after starting a medication an event is typically reported, plus patient age, sex split, and common co-medications.\n"
+        "7. **Re-check & Track Changes** — Re-run any saved study to see what changed in newer FDA data.\n\n"
         "### Try Starting With One of These\n"
         '- *"Compare **Lisinopril** and **Losartan** for **Angioedema**."*\n'
         '- *"What new or surging side effects showed up for **Semaglutide** in 2025?"*\n'
@@ -433,9 +443,9 @@ def openfda_analyze_cohort(
         summary=summary,
         payload=result,
     )
-    # Return full analytics + top 15 sample cases to keep LLM context crisp (all cases are stored in SQLite for web view)
+    # Return full analytics + top 5 sample cases to keep LLM context crisp (all cases are stored in SQLite for web view & CSV)
     compact = dict(result)
-    compact["sample_cases_preview"] = result["cases"][:15]
+    compact["sample_cases_preview"] = result["cases"][:5]
     compact["total_cases_saved_in_study"] = len(result["cases"])
     del compact["cases"]
 
@@ -471,7 +481,7 @@ def openfda_get_study(study_id: str) -> str:
 
 @mcp.tool()
 def openfda_export_study(study_id: str, fmt: str = "html") -> str:
-    """Export a saved study to PVSOpenData/exports/ as a standalone interactive HTML snapshot, Markdown brief, or CSV."""
+    """Export a saved study to PVSOpenData/exports/ as a standalone interactive HTML snapshot, JSON, Markdown brief, or CSV."""
     settings, store, _ = _runtime()
     study = store.get_study(study_id)
     if not study:
@@ -481,6 +491,9 @@ def openfda_export_study(study_id: str, fmt: str = "html") -> str:
     if norm == "html":
         ext = "html"
         content = export_study_to_snapshot_html(study)
+    elif norm == "json":
+        ext = "json"
+        content = export_study_to_json(study)
     elif norm == "markdown":
         ext = "md"
         content = export_study_to_markdown(study)
@@ -622,6 +635,164 @@ def openfda_emerging_signals(
             "study_id": saved["id"],
             "dashboard_url": _dashboard_url(settings.host, settings.port, saved["id"], ensure_running=True, settings=settings),
             **result,
+        }
+    )
+
+
+@mcp.tool()
+def openfda_preflight_query(
+    drug: str | None = None,
+    drug_scope: str = "all",
+    drug_role: str | None = None,
+    reactions: list[str] | None = None,
+    indication: str | None = None,
+    country: str | None = None,
+    reporter_qualifications: list[str] | None = None,
+    sex: str | None = None,
+    age_group: str | None = None,
+    serious_only: bool = False,
+    serious_outcome: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    group_by: str | None = None,
+) -> str:
+    """
+    Lightweight, token-efficient PRE-FLIGHT check before executing a full FAERS query.
+    Use FIRST for multi-filter, conversational/fuzzy, or potentially ambiguous queries.
+    Returns step-by-step condition funnel counts, identifies 0-hit bottlenecks, checks brand vs generic
+    drug scope, suggests real MedDRA PTs if a symptom term has 0 hits, and gives a compact top-3 facet
+    glimpse. Does NOT save a study or open the dashboard. Present only a concise confirmation checklist
+    to the user and wait for confirmation before calling `openfda_run_query`.
+
+    Args:
+        drug: Drug name (brand, generic, or substance).
+        drug_scope: "all" (default), "brand", "generic", or "substance".
+        drug_role: "suspect" ("1"), "concomitant" ("2"), or "interacting" ("3").
+        reactions: One or more MedDRA Preferred Terms (or user-provided symptom terms to validate).
+        indication: Optional drug indication term.
+        country: ISO-2 country code (e.g. "US", "JP").
+        reporter_qualifications: List of reporter types (e.g. ["physician", "pharmacist"], ["hcp"], ["consumer"]).
+        sex: "male" ("1") or "female" ("2").
+        age_group: "neonate".."elderly" or "1".."6".
+        serious_only: Restrict to serious reports.
+        serious_outcome: "death", "hospitalization", "life_threatening", "disability", "congenital_anomaly", "other_serious".
+        date_from: Start date (YYYY, YYYY-MM, or YYYY-MM-DD).
+        date_to: End date (YYYY, YYYY-MM, or YYYY-MM-DD).
+        group_by: Optional aggregation dimension ("reaction", "year", "country", "indication", "drug", "reporter", "sex", "age_group").
+    """
+    _, _, client = _runtime()
+    spec = CustomQuerySpec(
+        drug=drug,
+        drug_scope=drug_scope,
+        drug_role=drug_role,
+        reactions=reactions or [],
+        indication=indication,
+        country=country,
+        reporter_qualifications=reporter_qualifications or [],
+        sex=sex,
+        age_group=age_group,
+        serious_only=serious_only,
+        serious_outcome=serious_outcome,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return _to_json(preflight_query(client, spec, group_by=group_by))
+
+
+@mcp.tool()
+def openfda_resolve_terms(
+    drug: str | None = None,
+    reaction: str | None = None,
+    indication: str | None = None,
+    limit: int = 8,
+) -> str:
+    """
+    Fast standalone term & entity disambiguation against live openFDA FAERS data.
+    Use to resolve brand vs generic drug scope or map everyday symptom wording to real MedDRA Preferred Terms
+    with exact report counts so the user can confirm before querying.
+    """
+    _, _, client = _runtime()
+    return _to_json(resolve_terms(client, drug=drug, reaction=reaction, indication=indication, limit=limit))
+
+
+@mcp.tool()
+def openfda_run_query(
+    drug: str | None = None,
+    drug_scope: str = "all",
+    drug_role: str | None = None,
+    reactions: list[str] | None = None,
+    indication: str | None = None,
+    country: str | None = None,
+    reporter_qualifications: list[str] | None = None,
+    sex: str | None = None,
+    age_group: str | None = None,
+    serious_only: bool = False,
+    serious_outcome: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    group_by: str | None = None,
+    max_items: int = 100,
+    confirmed_broad: bool = False,
+) -> str:
+    """
+    Execute a user-confirmed custom openFDA FAERS query and save it as a minimalist Custom Query study.
+    Includes a hard broad-query brake: if the query has no drug/reaction anchor OR requests raw cases
+    (group_by=None) on > 5,000 matching reports and `confirmed_broad` is False, it pauses execution
+    and returns `block_reason`, `narrowing_options`, and `override_option`.
+    CRITICAL: Always explain `block_reason` to the user and NEVER pass `confirmed_broad=True` without
+    explicit user confirmation to override the guardrail.
+    Returns the plain-language query logic, exact reproducible openFDA API URL, a compact preview
+    strictly capped at <= 5 items, and direct download links (CSV / JSON) plus the Web Companion link.
+    """
+    settings, store, client = _runtime()
+    spec = CustomQuerySpec(
+        drug=drug,
+        drug_scope=drug_scope,
+        drug_role=drug_role,
+        reactions=reactions or [],
+        indication=indication,
+        country=country,
+        reporter_qualifications=reporter_qualifications or [],
+        sex=sex,
+        age_group=age_group,
+        serious_only=serious_only,
+        serious_outcome=serious_outcome,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    result = run_custom_query(
+        client,
+        spec,
+        group_by=group_by,
+        max_items=max_items,
+        confirmed_broad=confirmed_broad,
+    )
+    if result.get("status") == "blocked_too_broad":
+        return _to_json(result)
+
+    title_bits = [b for b in [drug, ", ".join((reactions or [])[:2]) if reactions else None, group_by] if b]
+    title = "Custom Query: " + (" · ".join(title_bits) if title_bits else "FAERS Slice")
+    saved = store.save_study(
+        study_type="custom_query",
+        title=title,
+        drug=drug,
+        event_pt=", ".join(reactions or []) or None,
+        filters=result["query_spec"],
+        summary=result["totals"],
+        payload=result,
+    )
+    dash_url = _dashboard_url(settings.host, settings.port, saved["id"], ensure_running=True, settings=settings)
+    base_url = _dashboard_url(settings.host, settings.port, None, ensure_running=False, settings=settings)
+
+    # Return compact response (preview capped at <= 5 items; full dataset available via CSV/JSON download)
+    compact = {k: v for k, v in result.items() if k != "all_items"}
+    return _to_json(
+        {
+            "study_id": saved["id"],
+            "dashboard_url": dash_url,
+            "download_csv_url": f"{base_url}/api/studies/{saved['id']}/export?fmt=csv",
+            "download_json_url": f"{base_url}/api/studies/{saved['id']}/export?fmt=json",
+            **compact,
         }
     )
 

@@ -22,6 +22,7 @@ from pvs_open.analytics import (
     explore_drug,
     explore_event,
     export_study_to_csv,
+    export_study_to_json,
     export_study_to_markdown,
     rerun_and_diff_study,
     run_disproportionality,
@@ -31,6 +32,7 @@ from pvs_open.config import get_settings, mask_api_key, save_openfda_api_key
 from pvs_open.mcp_installer import inspect_mcp_clients, register_mcp_client
 from pvs_open.mcp_server import mcp as mcp_server
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
+from pvs_open.query_copilot import CustomQuerySpec, preflight_query, resolve_terms, run_custom_query
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 from pvs_open.storage import StudyStore
 
@@ -106,6 +108,42 @@ class EmergingSignalsRequest(BaseModel):
     prior_to: str = "2024-12-31"
     suspect_only: bool = True
     top_n: int = 15
+
+
+class CustomQueryRequest(BaseModel):
+    drug: str | None = None
+    drug_scope: str = "all"
+    drug_role: str | None = None
+    reactions: list[str] = []
+    indication: str | None = None
+    country: str | None = None
+    reporter_qualifications: list[str] = []
+    sex: str | None = None
+    age_group: str | None = None
+    serious_only: bool = False
+    serious_outcome: str | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    group_by: str | None = None
+    max_items: int = 100
+    confirmed_broad: bool = False
+
+    def to_spec(self) -> CustomQuerySpec:
+        return CustomQuerySpec(
+            drug=self.drug,
+            drug_scope=self.drug_scope,
+            drug_role=self.drug_role,
+            reactions=self.reactions,
+            indication=self.indication,
+            country=self.country,
+            reporter_qualifications=self.reporter_qualifications,
+            sex=self.sex,
+            age_group=self.age_group,
+            serious_only=self.serious_only,
+            serious_outcome=self.serious_outcome,
+            date_from=self.date_from,
+            date_to=self.date_to,
+        )
 
 
 def create_app() -> FastAPI:
@@ -227,7 +265,7 @@ def create_app() -> FastAPI:
     @app.get("/api/studies/{study_id}/export")
     def export_study(
         study_id: str,
-        fmt: str = Query("html", pattern="^(html|csv|markdown)$"),
+        fmt: str = Query("html", pattern="^(html|csv|json|markdown)$"),
     ) -> Any:
         study = store.get_study(study_id)
         if not study:
@@ -237,6 +275,13 @@ def create_app() -> FastAPI:
             return HTMLResponse(
                 content,
                 headers={"Content-Disposition": f'attachment; filename="{study_id}-snapshot.html"'},
+            )
+        if fmt == "json":
+            content = export_study_to_json(study)
+            return PlainTextResponse(
+                content,
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{study_id}.json"'},
             )
         if fmt == "markdown":
             content = export_study_to_markdown(study)
@@ -467,6 +512,37 @@ def create_app() -> FastAPI:
             event_pt=req.event_pt,
             filters=qf.to_dict(),
             summary=summary,
+            payload=result,
+        )
+        return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}
+
+    @app.post("/api/query/preflight")
+    def api_query_preflight(req: CustomQueryRequest) -> dict[str, Any]:
+        return preflight_query(client, req.to_spec(), group_by=req.group_by)
+
+    @app.post("/api/query/run")
+    def api_query_run(req: CustomQueryRequest) -> dict[str, Any]:
+        try:
+            result = run_custom_query(
+                client,
+                req.to_spec(),
+                group_by=req.group_by,
+                max_items=req.max_items,
+                confirmed_broad=req.confirmed_broad,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if result.get("status") == "blocked_too_broad":
+            return result
+        title_bits = [b for b in [req.drug, ", ".join(req.reactions[:2]) if req.reactions else None, req.group_by] if b]
+        title = "Custom Query: " + (" · ".join(title_bits) if title_bits else "FAERS Slice")
+        saved = store.save_study(
+            study_type="custom_query",
+            title=title,
+            drug=req.drug,
+            event_pt=", ".join(req.reactions) if req.reactions else None,
+            filters=result["query_spec"],
+            summary=result["totals"],
             payload=result,
         )
         return {**saved, "dashboard_url": _study_url(saved["id"]), "payload": result}

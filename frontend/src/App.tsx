@@ -428,11 +428,13 @@ export default function App() {
 
   const chapterCount = !activeStudy
     ? 3
-    : activeStudy.study_type === 'signal_screening'
-      ? 1 + Math.min(6, (activeStudy.payload.signals || []).length)
-      : activeStudy.study_type === 'temporal_diff'
-        ? 3
-        : 4;
+    : activeStudy.study_type === 'custom_query'
+      ? 1
+      : activeStudy.study_type === 'signal_screening'
+        ? 1 + Math.min(6, (activeStudy.payload.signals || []).length)
+        : activeStudy.study_type === 'temporal_diff'
+          ? 3
+          : 4;
 
   function jumpTo(idx: number) {
     const clamped = Math.max(0, Math.min(chapterCount - 1, idx));
@@ -1542,6 +1544,113 @@ export default function App() {
                     }}
                   </ScrollScreen>
                 </>
+              );
+            })()}
+
+            {/* 6) MINIMALIST CUSTOM QUERY VIEW (Query Logic + API URL + Top 5 Preview + Download All) */}
+            {activeStudy.study_type === 'custom_query' && (() => {
+              const p = activeStudy.payload || {};
+              const totals = p.totals || {};
+              const pills: Array<{ label: string; value: string }> = p.filter_pills || [];
+              const cols: Array<{ key: string; label: string }> = p.columns || [];
+              const preview: Array<Record<string, any>> = (p.preview_items || []).slice(0, 5);
+              const apiUrl: string = p.api_url || '';
+              return (
+                <ScrollScreen id="chapter-0" index={0} activeChapter={activeChapter}>
+                  {() => (
+                    <div className="cq-wrap">
+                      <span className="pill-badge pill-cyan">Confirmed openFDA Query</span>
+                      <h1 className="display-title" style={{ fontSize: 'clamp(24px, 3.6vw, 36px)', marginTop: 4 }}>
+                        {activeStudy.title}
+                      </h1>
+
+                      {/* 1. Query Logic: Plain Explanation + Exact API URL */}
+                      <div className="cq-card">
+                        <div className="cq-section-label">Query Logic</div>
+                        <p className="cq-plain">{p.plain_explanation || 'Custom openFDA FAERS query.'}</p>
+                        {pills.length > 0 && (
+                          <div className="cq-pills">
+                            {pills.map((pill, idx) => (
+                              <span key={idx} className="cq-pill">
+                                <strong>{pill.label}:</strong> {pill.value}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {apiUrl && (
+                          <div className="cq-url-row">
+                            <code className="cq-url-code">{apiUrl}</code>
+                            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                className="chip-btn"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(apiUrl).catch(() => {});
+                                }}
+                              >
+                                Copy URL
+                              </button>
+                              <a className="chip-btn" href={apiUrl} target="_blank" rel="noreferrer">
+                                Open JSON ↗
+                              </a>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 2. Result Preview (strictly <= 5 items) */}
+                      <div className="cq-card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                          <div className="cq-section-label">Result Preview (Max 5 Items)</div>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                            Showing {preview.length} of {Number(totals.fetched_items || 0).toLocaleString()} fetched ·{' '}
+                            <strong>{Number(totals.total_matching_reports || 0).toLocaleString()}</strong> total in FAERS
+                          </div>
+                        </div>
+                        {preview.length > 0 && cols.length > 0 ? (
+                          <div className="cq-table-wrap">
+                            <table className="cq-table">
+                              <thead>
+                                <tr>
+                                  {cols.map((c) => (
+                                    <th key={c.key}>{c.label}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {preview.map((row, rIdx) => (
+                                  <tr key={rIdx}>
+                                    {cols.map((c) => (
+                                      <td key={c.key}>{row[c.key] ?? '—'}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '8px 0' }}>
+                            No matching records returned for this query.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 3. Download All */}
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                        <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=csv`}>
+                          Download All (CSV)
+                        </a>
+                        <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=json`}>
+                          Download All (JSON)
+                        </a>
+                        <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                          Save Snapshot (.html)
+                        </a>
+                      </div>
+                      <PublicDisclaimerFooter />
+                    </div>
+                  )}
+                </ScrollScreen>
               );
             })()}
           </>

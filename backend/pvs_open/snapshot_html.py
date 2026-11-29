@@ -308,6 +308,49 @@ def _build_screens_html(study: dict[str, Any]) -> list[str]:
             """
         )
 
+    elif stype == "custom_query":
+        totals = payload.get("totals") or {}
+        plain = html.escape(str(payload.get("plain_explanation") or "Custom openFDA FAERS query."))
+        api_url = str(payload.get("api_url") or "")
+        cols = payload.get("columns") or []
+        preview = (payload.get("preview_items") or [])[:5]
+        th_html = "".join(f"<th style='text-align:left;padding:6px 8px;border-bottom:1px solid #cbd5e1;font-size:11px;text-transform:uppercase;color:#64748b'>{html.escape(str(c.get('label', '')))}</th>" for c in cols)
+        rows_html = "".join(
+            "<tr>" + "".join(
+                f"<td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:12.5px'>{html.escape(str(row.get(c.get('key', ''), '—')))}</td>"
+                for c in cols
+            ) + "</tr>"
+            for row in preview
+        )
+        table_block = (
+            f"<div style='width:100%;overflow-x:auto'><table style='width:100%;border-collapse:collapse'><thead><tr>{th_html}</tr></thead><tbody>{rows_html}</tbody></table></div>"
+            if preview and cols
+            else "<p class='caveat'>No matching records returned.</p>"
+        )
+        url_block = (
+            f"<div style='margin-top:10px;font-size:11.5px;word-break:break-all'><a href='{html.escape(api_url)}' target='_blank' style='color:#4f46e5'>{html.escape(api_url)}</a></div>"
+            if api_url
+            else ""
+        )
+        screens.append(
+            f"""
+            <span class="pill pill-cyan">Confirmed openFDA Query</span>
+            <h1 class="display-title" style="font-size:clamp(24px,4vw,38px)">{html.escape(str(study.get('title') or 'Custom Query'))}</h1>
+            <div class="quote" style="max-width:740px;width:100%">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:4px">Query Logic</div>
+              <div>{plain}</div>
+              {url_block}
+            </div>
+            <div class="bars-box" style="max-width:740px">
+              <div style="display:flex;justify-content:space-between;font-size:12px;color:#64748b">
+                <strong style="text-transform:uppercase">Result Preview (Max 5)</strong>
+                <span>Showing {len(preview)} of {int(totals.get('fetched_items') or 0):,} fetched · {int(totals.get('total_matching_reports') or 0):,} total in FAERS</span>
+              </div>
+              {table_block}
+            </div>
+            """
+        )
+
     else:
         tto = payload.get("time_to_onset") or {}
         dd = payload.get("deduplication") or {}
