@@ -1,19 +1,17 @@
 # PVS-Open
 
-<details>
-<summary><strong>Changelog — Latest: v0.2.0 (Guided Querying &amp; Full Downloads)</strong></summary>
-
-### v0.2.0
-- **Check before you pull**: When your question has several filters or everyday wording, your AI now runs a quick pre-check first — showing how many FDA reports match, catching terms that don't match FDA wording, and suggesting exact terms or brand-vs-generic options before pulling full results.
-- **No walls of text**: Chat and page previews stay concise (at most 5 sample items), so you confirm the exact question first instead of getting flooded with huge tables.
-- **Friendly pause on huge queries**: If a question is very broad (thousands of raw reports), PVS-Open pauses, explains why, and lets you narrow it down, view a grouped summary, or confirm if you still want to proceed.
-- **True full downloads (CSV & JSON)**: Download every matching FDA report without silent cutoffs — with a helpful prompt to add a free FDA API key for faster large downloads, or automatic gentle pacing if you prefer to skip the key.
-- **Clean custom query view**: A simple, focused page showing your confirmed question in plain English, the exact FDA link used, a 5-row preview, and one-click CSV / JSON download buttons.
-
-### v0.1.0
-- First public release: explore public FDA medication safety reports in plain English, view calm scroll-through visual stories, connect to Antigravity or ChatGPT / Codex in one click, and type `#PVS-Open --help` for guided starter ideas.
-
-</details>
+> [!NOTE]
+> <details>
+> <summary><strong>What's New — v0.2.0 (Guided Querying &amp; Full Downloads)</strong></summary>
+>
+> <br />
+>
+> | Version | Highlights |
+> | :--- | :--- |
+> | **v0.2.0** | **Check before you pull** — For multi-filter or everyday-language questions, your AI now runs a quick pre-check first to show how many FDA reports match, catch mismatched wording, and confirm exact terms or brand-vs-generic scope.<br />**No walls of text** — Chat and page previews stay concise (at most 5 sample items) until you confirm the exact question.<br />**Friendly pause on huge queries** — Broad queries pause with a plain explanation so you can narrow filters, switch to a grouped summary, or explicitly confirm.<br />**True full downloads (CSV & JSON)** — Download every matching FDA report without silent cutoffs, with a quick free API key guide for large pulls (or automatic gentle pacing without a key).<br />**Clean custom query view** — One simple screen with your confirmed question in plain English, the exact FDA link used, a 5-row preview, and one-click CSV / JSON downloads. |
+> | **v0.1.0** | First public release: explore public FDA medication safety reports in plain English, view calm scroll-through visual stories, connect to Antigravity or ChatGPT / Codex in one click, and type `#PVS-Open --help` for starter ideas. |
+>
+> </details>
 
 **Ask your AI assistant about FDA medication safety reports — and explore the answer as a calm, visual story.**
 
