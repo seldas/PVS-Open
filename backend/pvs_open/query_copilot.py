@@ -1155,16 +1155,28 @@ def stream_custom_query_csv(
 
     qspec = payload.get("query_spec") or {}
     search = payload.get("search_expression") or ""
-    for raw_rec in client.iter_all_events(
-        search or None,
-        date_from=qspec.get("date_from"),
-        date_to=qspec.get("date_to"),
-        max_records=max_records,
-    ):
-        flat = _flatten_case_record(raw_rec)
+    streamed = 0
+    try:
+        for raw_rec in client.iter_all_events(
+            search or None,
+            date_from=qspec.get("date_from"),
+            date_to=qspec.get("date_to"),
+            max_records=max_records,
+        ):
+            flat = _flatten_case_record(raw_rec)
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow([flat.get(h, "") for h in _CASE_CSV_HEADERS])
+            streamed += 1
+            yield buf.getvalue()
+    except Exception as exc:
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow([flat.get(h, "") for h in _CASE_CSV_HEADERS])
+        warn_row = [""] * len(_CASE_CSV_HEADERS)
+        warn_row[0] = "DOWNLOAD_INCOMPLETE"
+        if len(warn_row) > 1:
+            warn_row[-1] = f"Stream interrupted after {streamed} rows: {exc}"
+        writer.writerow(warn_row)
         yield buf.getvalue()
 
 
@@ -1203,18 +1215,27 @@ def stream_custom_query_json(
     qspec = payload.get("query_spec") or {}
     search = payload.get("search_expression") or ""
     first = True
-    for raw_rec in client.iter_all_events(
-        search or None,
-        date_from=qspec.get("date_from"),
-        date_to=qspec.get("date_to"),
-        max_records=max_records,
-    ):
-        flat = _flatten_case_record(raw_rec)
-        item_json = "    " + json.dumps(flat, ensure_ascii=False)
-        if first:
-            yield item_json
-            first = False
-        else:
-            yield ",\n" + item_json
+    streamed = 0
+    stream_error: str | None = None
+    try:
+        for raw_rec in client.iter_all_events(
+            search or None,
+            date_from=qspec.get("date_from"),
+            date_to=qspec.get("date_to"),
+            max_records=max_records,
+        ):
+            flat = _flatten_case_record(raw_rec)
+            item_json = "    " + json.dumps(flat, ensure_ascii=False)
+            streamed += 1
+            if first:
+                yield item_json
+                first = False
+            else:
+                yield ",\n" + item_json
+    except Exception as exc:
+        stream_error = f"Stream interrupted after {streamed} rows: {exc}"
 
-    yield "\n  ]\n}\n"
+    if stream_error:
+        yield f'\n  ],\n  "download_complete": false,\n  "download_error": {json.dumps(stream_error, ensure_ascii=False)}\n}}\n'
+    else:
+        yield '\n  ],\n  "download_complete": true\n}\n'

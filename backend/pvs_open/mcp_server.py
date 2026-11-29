@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import subprocess
 import sys
 import time
@@ -30,7 +29,13 @@ from pvs_open.analytics import (
     run_disproportionality,
     screen_drug_signals,
 )
-from pvs_open.config import get_settings, is_frozen
+from pvs_open.config import (
+    discover_running_server,
+    get_settings,
+    is_frozen,
+    is_pvs_open_running,
+    pick_available_port,
+)
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
 from pvs_open.query_copilot import (
     CustomQuerySpec,
@@ -75,25 +80,22 @@ def _runtime() -> tuple[Any, StudyStore, OpenFDAClient]:
     return settings, store, client
 
 
-def _is_port_open(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(0.5)
-        return sock.connect_ex((host, port)) == 0
-
-
-def _ensure_web_server_running(host: str, port: int) -> bool:
+def _ensure_web_server_running(host: str, port: int, settings: Any | None = None) -> tuple[bool, str, int]:
     """Start localhost uvicorn web companion in the background if not already listening."""
-    if _is_port_open(host, port):
-        return True
+    cfg = settings or get_settings()
+    found = discover_running_server(cfg.data_dir, host, port)
+    if found is not None:
+        return (True, found[0], found[1])
 
+    chosen_port = pick_available_port(host, port)
     creationflags = 0
     if sys.platform == "win32":
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
 
     cmd = (
-        [sys.executable, "serve", "--host", host, "--port", str(port)]
+        [sys.executable, "serve", "--host", host, "--port", str(chosen_port)]
         if is_frozen()
-        else [sys.executable, "-m", "pvs_open.cli", "serve", "--host", host, "--port", str(port)]
+        else [sys.executable, "-m", "pvs_open.cli", "serve", "--host", host, "--port", str(chosen_port)]
     )
     subprocess.Popen(
         cmd,
@@ -102,10 +104,10 @@ def _ensure_web_server_running(host: str, port: int) -> bool:
         creationflags=creationflags,
     )
     for _ in range(25):
-        if _is_port_open(host, port):
-            return True
+        if is_pvs_open_running(host, chosen_port):
+            return (True, host, chosen_port)
         time.sleep(0.2)
-    return False
+    return (False, host, chosen_port)
 
 
 def _dashboard_url(
@@ -119,9 +121,14 @@ def _dashboard_url(
     if cfg.public_url:
         base = cfg.public_url
     else:
+        active_host, active_port = host, port
         if ensure_running and not cfg.cloud_mode:
-            _ensure_web_server_running(host, port)
-        base = f"http://{host}:{port}"
+            _, active_host, active_port = _ensure_web_server_running(host, port, settings=cfg)
+        elif not cfg.cloud_mode:
+            found = discover_running_server(cfg.data_dir, host, port)
+            if found is not None:
+                active_host, active_port = found
+        base = f"http://{active_host}:{active_port}"
     return f"{base}/?study={study_id}" if study_id else base
 
 
@@ -201,13 +208,14 @@ def pvs_open_help_prompt() -> str:
 def openfda_workspace_status() -> str:
     """Inspect PVS-Open workspace status, openFDA API key configuration, saved study count, and web companion availability."""
     settings, store, _ = _runtime()
+    running = discover_running_server(settings.data_dir, settings.host, settings.port)
     return _to_json(
         {
             "version": __version__,
             "public_data_notice": PUBLIC_DATA_NOTICE,
             "has_openfda_api_key": bool(settings.openfda_api_key),
-            "web_companion_url": _dashboard_url(settings.host, settings.port),
-            "web_companion_running": _is_port_open(settings.host, settings.port),
+            "web_companion_url": _dashboard_url(settings.host, settings.port, settings=settings),
+            "web_companion_running": running is not None,
             "workspace": store.stats(),
             "recent_studies": store.list_studies(limit=5),
         }
@@ -853,8 +861,9 @@ def openfda_open_dashboard(study_id: str | None = None, launch_browser: bool = T
         url = _dashboard_url(settings.host, settings.port, study_id, settings=settings)
         return _to_json({"running": True, "url": url, "launched_browser": False, "cloud_mode": True})
 
-    running = _ensure_web_server_running(settings.host, settings.port)
-    url = _dashboard_url(settings.host, settings.port, study_id, settings=settings)
+    running, active_host, active_port = _ensure_web_server_running(settings.host, settings.port, settings=settings)
+    base = f"http://{active_host}:{active_port}"
+    url = f"{base}/?study={study_id}" if study_id else base
     if running and launch_browser:
         webbrowser.open(url)
     return _to_json(

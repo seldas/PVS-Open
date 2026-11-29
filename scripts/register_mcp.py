@@ -1,4 +1,4 @@
-"""Register PVS-Open MCP server with Antigravity, Claude Desktop, or Cursor."""
+"""Register PVS-Open MCP server with Antigravity, ChatGPT / Codex, Claude Desktop, or Cursor."""
 
 from __future__ import annotations
 

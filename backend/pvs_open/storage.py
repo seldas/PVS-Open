@@ -113,6 +113,77 @@ class StudyStore:
             cur = conn.execute("DELETE FROM api_cache WHERE created_at < ?", (cutoff,))
             return cur.rowcount
 
+    def prune_cache(self, max_entries: int = 2000) -> int:
+        """Delete expired cache entries and cap total cached rows to bound SQLite growth."""
+        cutoff = time.time() - self.cache_ttl_seconds
+        with self._connect() as conn:
+            cur1 = conn.execute("DELETE FROM api_cache WHERE created_at < ?", (cutoff,))
+            removed = cur1.rowcount
+            if max_entries > 0:
+                cur2 = conn.execute(
+                    """
+                    DELETE FROM api_cache
+                    WHERE cache_key IN (
+                        SELECT cache_key FROM api_cache
+                        ORDER BY created_at DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                    """,
+                    (max_entries,),
+                )
+                removed += cur2.rowcount
+            return removed
+
+    def clear_all_cache(self, vacuum: bool = True) -> dict[str, Any]:
+        """Clear all cached openFDA API responses and optionally reclaim disk space."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM api_cache")
+            cleared = cur.rowcount
+        if vacuum:
+            conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                conn.execute("VACUUM;")
+            finally:
+                conn.close()
+        return {
+            "cleared_entries": cleared,
+            "db_size_bytes": self.db_size_bytes(),
+        }
+
+    def prune_old_studies(self, max_age_seconds: int = 86400, max_count: int = 500) -> int:
+        """Prune old ephemeral studies (used in Cloud Demo Mode to keep disk usage bounded)."""
+        cutoff_iso = datetime.fromtimestamp(time.time() - max_age_seconds, tz=timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur1 = conn.execute("DELETE FROM studies WHERE created_at < ?", (cutoff_iso,))
+            removed = cur1.rowcount
+            if max_count > 0:
+                cur2 = conn.execute(
+                    """
+                    DELETE FROM studies
+                    WHERE id IN (
+                        SELECT id FROM studies
+                        ORDER BY created_at DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                    """,
+                    (max_count,),
+                )
+                removed += cur2.rowcount
+            return removed
+
+    def db_size_bytes(self) -> int:
+        """Return total on-disk bytes used by the SQLite database and WAL/SHM sidecar files."""
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{self.db_path}{suffix}")
+            try:
+                if p.is_file():
+                    total += p.stat().st_size
+            except OSError:
+                pass
+        return total
+
     def save_study(
         self,
         study_type: str,
@@ -235,6 +306,7 @@ class StudyStore:
             }
         return {
             "db_path": str(self.db_path),
+            "db_size_bytes": self.db_size_bytes(),
             "total_studies": study_count,
             "studies_by_type": by_type,
             "cached_queries": cache_count,

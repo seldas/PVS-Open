@@ -30,6 +30,7 @@ export interface HealthInfo {
   public_data_notice: string;
   workspace: {
     db_path: string;
+    db_size_bytes?: number;
     total_studies: number;
     cached_queries: number;
   };
@@ -39,4 +40,7 @@ export interface McpClientStatus {
   client: string;
   config_path: string;
   registered: boolean;
+  registered_command?: string | null;
+  expected_command?: string;
+  path_mismatch?: boolean;
 }

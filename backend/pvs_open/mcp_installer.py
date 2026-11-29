@@ -1,8 +1,9 @@
-"""1-Click MCP client registration helper for Antigravity and ChatGPT / Codex."""
+"""1-Click MCP client registration helper for Antigravity, ChatGPT / Codex, Claude Desktop, and Cursor."""
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -11,10 +12,11 @@ from typing import Any
 from pvs_open.config import is_frozen
 
 
-SUPPORTED_CLIENTS = ("antigravity", "codex")
+SUPPORTED_CLIENTS = ("antigravity", "codex", "claude_desktop", "cursor")
 
 _CODEX_SECTION_RE = re.compile(r'^\s*\[mcp_servers\.(?:"pvs-open"|pvs-open)\]\s*$')
 _ANY_TABLE_RE = re.compile(r"^\s*\[.*\]\s*$")
+_TOML_CMD_RE = re.compile(r'^\s*command\s*=\s*("(?:[^"\\]|\\.)*"|\'[^\']*\')\s*$')
 
 
 def get_client_config_path(client: str) -> Path:
@@ -24,6 +26,15 @@ def get_client_config_path(client: str) -> Path:
         return home / ".gemini" / "antigravity" / "mcp_config.json"
     if client == "codex":
         return home / ".codex" / "config.toml"
+    if client == "claude_desktop":
+        if sys.platform == "win32":
+            appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+            return appdata / "Claude" / "claude_desktop_config.json"
+        if sys.platform == "darwin":
+            return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+        return home / ".config" / "Claude" / "claude_desktop_config.json"
+    if client == "cursor":
+        return home / ".cursor" / "mcp.json"
     raise ValueError(f"Unsupported client '{client}'. Choose one of: {', '.join(SUPPORTED_CLIENTS)}")
 
 
@@ -39,6 +50,50 @@ def build_mcp_server_entry(python_executable: str | None = None) -> dict[str, An
         "command": exe,
         "args": ["-m", "pvs_open.cli", "mcp"],
     }
+
+
+def build_generic_mcp_config_json(python_executable: str | None = None) -> str:
+    """Build a copy-pasteable standard MCP JSON snippet compatible with any MCP client."""
+    payload = {
+        "mcpServers": {
+            "pvs-open": build_mcp_server_entry(python_executable=python_executable),
+        }
+    }
+    return json.dumps(payload, indent=2)
+
+
+def _paths_match(a: str, b: str) -> bool:
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def _extract_codex_command(text: str) -> tuple[bool, str | None]:
+    """Return (registered, command) from ~/.codex/config.toml."""
+    in_section = False
+    registered = False
+    command: str | None = None
+    for line in text.splitlines():
+        if _CODEX_SECTION_RE.match(line):
+            in_section = True
+            registered = True
+            continue
+        if in_section and _ANY_TABLE_RE.match(line):
+            in_section = False
+            continue
+        if in_section:
+            m = _TOML_CMD_RE.match(line)
+            if m:
+                raw = m.group(1)
+                if raw.startswith('"'):
+                    try:
+                        command = json.loads(raw)
+                    except json.JSONDecodeError:
+                        command = raw.strip('"')
+                else:
+                    command = raw.strip("'")
+    return (registered, command)
 
 
 def _upsert_codex_toml(existing_text: str, entry: dict[str, Any]) -> str:
@@ -98,27 +153,38 @@ def register_mcp_client(client: str, python_executable: str | None = None) -> di
     }
 
 
-def inspect_mcp_clients() -> list[dict[str, Any]]:
-    """Inspect registration status across supported desktop AI clients."""
+def inspect_mcp_clients(python_executable: str | None = None) -> list[dict[str, Any]]:
+    """Inspect registration status and command path drift across supported desktop AI clients."""
+    expected_entry = build_mcp_server_entry(python_executable=python_executable)
+    expected_cmd = str(expected_entry["command"])
     statuses: list[dict[str, Any]] = []
     for client in SUPPORTED_CLIENTS:
         cfg_path = get_client_config_path(client)
         registered = False
+        registered_cmd: str | None = None
         if cfg_path.is_file():
             text = cfg_path.read_text(encoding="utf-8")
             if client == "codex":
-                registered = any(_CODEX_SECTION_RE.match(ln) for ln in text.splitlines())
+                registered, registered_cmd = _extract_codex_command(text)
             else:
                 try:
                     data = json.loads(text)
-                    registered = "pvs-open" in (data.get("mcpServers") or {})
+                    entry = (data.get("mcpServers") or {}).get("pvs-open")
+                    if isinstance(entry, dict):
+                        registered = True
+                        raw_cmd = entry.get("command")
+                        registered_cmd = str(raw_cmd) if raw_cmd else None
                 except json.JSONDecodeError:
                     registered = False
+        path_mismatch = bool(registered and registered_cmd and not _paths_match(registered_cmd, expected_cmd))
         statuses.append(
             {
                 "client": client,
                 "config_path": str(cfg_path),
                 "registered": registered,
+                "registered_command": registered_cmd,
+                "expected_command": expected_cmd,
+                "path_mismatch": path_mismatch,
             }
         )
     return statuses

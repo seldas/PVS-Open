@@ -354,12 +354,45 @@ def _build_screens_html(study: dict[str, Any]) -> list[str]:
     else:
         tto = payload.get("time_to_onset") or {}
         dd = payload.get("deduplication") or {}
+        demo = payload.get("demographics") or {}
+        sex_counts = demo.get("sex_distribution") or demo.get("sex_counts") or {}
+        female_n = int(sex_counts.get("Female") or 0)
+        male_n = int(sex_counts.get("Male") or 0)
+        known_sex = female_n + male_n
+        sex_split = (
+            f"{round(female_n / known_sex * 100)}% F / {round(male_n / known_sex * 100)}% M"
+            if known_sex > 0
+            else "N/A"
+        )
+        med_age = demo.get("median_age_years")
+        co_meds = (payload.get("top_co_medications") or [])[:5]
         screens.append(
             f"""
             <span class="pill pill-cyan">Structured Timing Snapshot</span>
             <div class="kicker">{drug} → {event_pt}</div>
             <div class="display-giant">{f"{tto.get('median_days')}d" if tto.get('median_days') is not None else 'N/A'}</div>
             <p class="lead">median reported days to onset across {int(tto.get('valid_n') or 0)} dated reports ({int(dd.get('unique_cases_analyzed') or 0)} unique reports analyzed).</p>
+            <div class="meta-line">Snapshot {study_id} · Captured {created_at[:10]}</div>
+            """
+        )
+        co_med_bars = ""
+        if co_meds:
+            max_cm = max([1] + [int(x.get("count") or 0) for x in co_meds])
+            co_med_bars = '<div class="bars-box">' + "".join(
+                f'<div class="bar-row"><div class="bar-head"><span>{html.escape(str(x.get("drug") or x.get("term") or ""))}</span>'
+                f'<span>{int(x.get("count") or 0):,}</span></div>'
+                f'<div class="bar-track"><div class="bar-fill" style="width:{max(5, round(int(x.get("count") or 0) / max_cm * 100))}%"></div></div></div>'
+                for x in co_meds
+            ) + "</div>"
+        screens.append(
+            f"""
+            <div class="kicker">Patient Profile &amp; Top Co-Medications</div>
+            <div class="trio">
+              <div class="trio-card"><div class="trio-num">{f"{med_age}y" if med_age is not None else "N/A"}</div><div class="trio-lbl">Median Age</div></div>
+              <div class="trio-card"><div class="trio-num">{sex_split}</div><div class="trio-lbl">Sex Split</div></div>
+              <div class="trio-card"><div class="trio-num">{int(dd.get('unique_cases_analyzed') or 0):,}</div><div class="trio-lbl">Unique Cases</div></div>
+            </div>
+            {co_med_bars}
             """
         )
 

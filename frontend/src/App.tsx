@@ -234,7 +234,31 @@ function PublicDisclaimerFooter() {
 function clientDisplayName(client: string): string {
   if (client === 'codex') return 'ChatGPT / Codex';
   if (client === 'antigravity') return 'Antigravity';
+  if (client === 'claude_desktop') return 'Claude Desktop';
+  if (client === 'cursor') return 'Cursor';
   return client.charAt(0).toUpperCase() + client.slice(1);
+}
+
+function studyTypeLabel(studyType: string): string {
+  const map: Record<string, string> = {
+    drug_comparison: 'Compare',
+    disproportionality: 'Signal',
+    signal_screening: 'Screen',
+    drug_exploration: 'Drug',
+    event_exploration: 'Event',
+    cohort_analysis: 'Cohort',
+    emerging_signals: 'Radar',
+    temporal_diff: 'Diff',
+    custom_query: 'Query',
+  };
+  return map[studyType] || studyType;
+}
+
+function formatBytes(bytes: number | undefined): string {
+  if (bytes == null || Number.isNaN(bytes)) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export default function App() {
@@ -242,7 +266,10 @@ export default function App() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [studies, setStudies] = useState<StudyMeta[]>([]);
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
+  const [mcpConfigJson, setMcpConfigJson] = useState<string | null>(null);
+  const [copiedMcpConfig, setCopiedMcpConfig] = useState(false);
   const [mcpToast, setMcpToast] = useState<string | null>(null);
+  const [libraryQuery, setLibraryQuery] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [apiKeyStatus, setApiKeyStatus] = useState<{
     hasKey: boolean;
@@ -260,6 +287,11 @@ export default function App() {
     chatgptGptUrl: null,
   });
   const [apiKeyToast, setApiKeyToast] = useState<string | null>(null);
+  const [apiKeyError, setApiKeyError] = useState(false);
+  const [apiKeySaving, setApiKeySaving] = useState(false);
+  const [maintenanceToast, setMaintenanceToast] = useState<string | null>(null);
+  const [confirmShutdown, setConfirmShutdown] = useState(false);
+  const [serverStopped, setServerStopped] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
   const [activeStudy, setActiveStudy] = useState<StudyDetail | null>(null);
   const [activeChapter, setActiveChapter] = useState(0);
@@ -268,6 +300,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingLargeDownload, setPendingLargeDownload] = useState<'csv' | 'json' | null>(null);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   async function refresh(selectId?: string) {
     const [h, list, mcpInfo, cfg] = await Promise.all([
@@ -279,6 +312,7 @@ export default function App() {
     setHealth(h);
     setStudies(list.studies);
     setMcpClients(mcpInfo.clients);
+    setMcpConfigJson(mcpInfo.config_json ?? null);
     setApiKeyStatus({
       hasKey: cfg.has_openfda_api_key,
       masked: cfg.masked_key,
@@ -371,39 +405,103 @@ export default function App() {
 
   async function handleSaveApiKey(e: React.FormEvent) {
     e.preventDefault();
+    setApiKeySaving(true);
+    setApiKeyError(false);
+    setApiKeyToast(null);
     try {
       const res = await api.saveApiKey(apiKeyInput.trim() || null);
       setApiKeyStatus((prev) => ({ ...prev, hasKey: res.has_openfda_api_key, masked: res.masked_key }));
       setApiKeyInput('');
       setApiKeyToast(
         res.has_openfda_api_key
-          ? 'API key saved! Both the Web Companion and MCP tools now use 120,000 requests/day.'
+          ? res.verified
+            ? 'API key verified and saved! Quota is now 120,000 requests/day.'
+            : res.message || 'API key saved! Both the Web Companion and MCP tools now use 120,000 requests/day.'
           : 'API key cleared (using default 1,000 requests/day quota).',
       );
     } catch (err) {
+      setApiKeyError(true);
       setApiKeyToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setApiKeySaving(false);
     }
   }
 
   async function handleClearApiKey() {
+    setApiKeyError(false);
     try {
       const res = await api.saveApiKey(null);
       setApiKeyStatus((prev) => ({ ...prev, hasKey: res.has_openfda_api_key, masked: res.masked_key }));
       setApiKeyInput('');
       setApiKeyToast('API key removed (using default 1,000 requests/day quota).');
     } catch (err) {
+      setApiKeyError(true);
       setApiKeyToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleClearCache() {
+    try {
+      const res = await api.clearCache();
+      setMaintenanceToast(
+        `Cleared ${res.cleared_entries.toLocaleString()} cached responses. Local DB is now ${formatBytes(res.db_size_bytes)}.`,
+      );
+      const h = await api.health();
+      setHealth(h);
+    } catch (err) {
+      setMaintenanceToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleShutdownServer() {
+    try {
+      await api.shutdownServer();
+      setServerStopped(true);
+      setConfirmShutdown(false);
+      setMaintenanceToast('Local server stopped. You can close this tab or safely replace PVS-Open.exe.');
+    } catch (err) {
+      setMaintenanceToast(err instanceof Error ? err.message : String(err));
     }
   }
 
   async function handleRegisterMcp(clientName: string) {
     try {
       const res = await api.registerMcp(clientName);
-      setMcpToast(`Connected to ${res.client}! Restart ${res.client} to activate openFDA tools.`);
+      const label = clientDisplayName(res.client);
+      setMcpToast(`Connected to ${label}! Restart ${label} to activate openFDA tools.`);
       const mcpInfo = await api.mcpStatus();
       setMcpClients(mcpInfo.clients);
+      setMcpConfigJson(mcpInfo.config_json ?? null);
     } catch (err) {
       setMcpToast(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleCopyMcpConfig() {
+    if (!mcpConfigJson) return;
+    try {
+      await navigator.clipboard.writeText(mcpConfigJson);
+      setCopiedMcpConfig(true);
+      setMcpToast('Copied MCP JSON config! Paste it into any MCP-compatible AI client.');
+      window.setTimeout(() => setCopiedMcpConfig(false), 2200);
+    } catch {
+      setMcpToast('Could not copy automatically. Please copy from Settings & Library.');
+    }
+  }
+
+  async function handleDeleteStudy(id: string) {
+    try {
+      await api.deleteStudy(id);
+      setStudies((prev) => prev.filter((s) => s.id !== id));
+      if (activeStudy?.id === id) {
+        setActiveStudy(null);
+        setActiveChapter(0);
+        window.history.replaceState(null, '', '/');
+      }
+      const h = await api.health();
+      setHealth(h);
+    } catch (err) {
+      setMaintenanceToast(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -449,6 +547,7 @@ export default function App() {
 
   useEffect(() => {
     setPendingLargeDownload(null);
+    setDownloadNotice(null);
   }, [activeStudy?.id]);
 
   useEffect(() => {
@@ -680,30 +779,48 @@ export default function App() {
                     <p className="lead-line">
                       Click once to connect PVS-Open to your desktop AI tool, then restart that app to enable live FDA queries.
                     </p>
-                    <div className="trio-grid" style={{ maxWidth: 520, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-                      {mcpClients.map((c) => (
-                        <button
-                          key={c.client}
-                          type="button"
-                          className="trio-card"
-                          style={{
-                            cursor: 'pointer',
-                            borderColor: c.registered ? '#10b981' : undefined,
-                            transition: 'transform 0.2s ease, border-color 0.2s ease',
-                          }}
-                          onClick={() => handleRegisterMcp(c.client)}
-                        >
-                          <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)' }}>
-                            {clientDisplayName(c.client)}
-                          </div>
-                          <div style={{ marginTop: 10 }}>
-                            <span className={`pill-badge ${c.registered ? 'pill-emerald' : 'pill-cyan'}`}>
-                              {c.registered ? '✓ Connected' : '+ Connect (1-Click)'}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
+                    <div className="trio-grid" style={{ maxWidth: 640, gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+                      {mcpClients.map((c) => {
+                        const isDrift = Boolean(c.registered && c.path_mismatch);
+                        return (
+                          <button
+                            key={c.client}
+                            type="button"
+                            className="trio-card"
+                            style={{
+                              cursor: 'pointer',
+                              borderColor: isDrift ? '#f59e0b' : c.registered ? '#10b981' : undefined,
+                              transition: 'transform 0.2s ease, border-color 0.2s ease',
+                            }}
+                            onClick={() => handleRegisterMcp(c.client)}
+                          >
+                            <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--text)' }}>
+                              {clientDisplayName(c.client)}
+                            </div>
+                            <div style={{ marginTop: 10 }}>
+                              <span
+                                className={`pill-badge ${
+                                  isDrift ? 'pill-amber' : c.registered ? 'pill-emerald' : 'pill-cyan'
+                                }`}
+                              >
+                                {isDrift
+                                  ? '⚠ Path Changed — Reconnect'
+                                  : c.registered
+                                    ? '✓ Connected'
+                                    : '+ Connect (1-Click)'}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
+                    {mcpConfigJson && (
+                      <div style={{ marginTop: 8 }}>
+                        <button type="button" className="hud-btn" onClick={handleCopyMcpConfig}>
+                          {copiedMcpConfig ? '✓ Copied MCP Config (JSON)' : 'Copy MCP Config (JSON) for Other Clients'}
+                        </button>
+                      </div>
+                    )}
                     {mcpToast && (
                       <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--indigo)' }}>{mcpToast}</div>
                     )}
@@ -1666,7 +1783,12 @@ export default function App() {
                                       <a
                                         className="hud-btn hud-btn-primary"
                                         href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
-                                        onClick={() => setPendingLargeDownload(null)}
+                                        onClick={() => {
+                                          setDownloadNotice(
+                                            `Streaming ${pendingLargeDownload.toUpperCase()} directly from openFDA — keep this tab open until your browser finishes saving the file.`,
+                                          );
+                                          setPendingLargeDownload(null);
+                                        }}
                                       >
                                         Download First 5,000 Rows ({pendingLargeDownload.toUpperCase()})
                                       </a>
@@ -1713,7 +1835,12 @@ export default function App() {
                                       <a
                                         className="hud-btn"
                                         href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
-                                        onClick={() => setPendingLargeDownload(null)}
+                                        onClick={() => {
+                                          setDownloadNotice(
+                                            `Streaming ${pendingLargeDownload.toUpperCase()} in smooth paced mode — large exports may take 1–2 minutes. Keep this tab open until your browser finishes saving.`,
+                                          );
+                                          setPendingLargeDownload(null);
+                                        }}
                                       >
                                         Proceed Without Key (Smooth Paced Mode)
                                       </a>
@@ -1733,7 +1860,12 @@ export default function App() {
                                       <a
                                         className="hud-btn hud-btn-primary"
                                         href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
-                                        onClick={() => setPendingLargeDownload(null)}
+                                        onClick={() => {
+                                          setDownloadNotice(
+                                            `Streaming all ${totalCount.toLocaleString()} rows (${pendingLargeDownload.toUpperCase()}) directly from openFDA — keep this tab open until your browser finishes saving.`,
+                                          );
+                                          setPendingLargeDownload(null);
+                                        }}
                                       >
                                         Confirm &amp; Download All {totalCount.toLocaleString()} Rows
                                       </a>
@@ -1743,6 +1875,12 @@ export default function App() {
                                     </div>
                                   </>
                                 )}
+                              </div>
+                            )}
+
+                            {downloadNotice && (
+                              <div style={{ fontSize: 12.5, color: 'var(--indigo)', fontWeight: 500, textAlign: 'center', maxWidth: 640 }}>
+                                {downloadNotice}
                               </div>
                             )}
 
@@ -1834,11 +1972,11 @@ export default function App() {
                       onChange={(e) => setApiKeyInput(e.target.value)}
                       placeholder="Paste free openFDA API key (raises quota to 120k/day)..."
                     />
-                    <button type="submit" className="hud-btn hud-btn-primary" style={{ whiteSpace: 'nowrap' }}>
-                      Save
+                    <button type="submit" className="hud-btn hud-btn-primary" style={{ whiteSpace: 'nowrap' }} disabled={apiKeySaving}>
+                      {apiKeySaving ? 'Checking…' : 'Save'}
                     </button>
                     {apiKeyStatus.hasKey && (
-                      <button type="button" className="hud-btn" onClick={handleClearApiKey}>
+                      <button type="button" className="hud-btn" onClick={handleClearApiKey} disabled={apiKeySaving}>
                         Clear
                       </button>
                     )}
@@ -1856,28 +1994,57 @@ export default function App() {
                     . Stored locally and shared with your AI MCP tools automatically.
                   </div>
                   {apiKeyToast && (
-                    <div style={{ fontSize: 12, color: 'var(--indigo)', fontWeight: 500 }}>{apiKeyToast}</div>
+                    <div style={{ fontSize: 12, color: apiKeyError ? '#e11d48' : 'var(--indigo)', fontWeight: 500 }}>
+                      {apiKeyToast}
+                    </div>
                   )}
                 </div>
 
                 {/* 2. 1-Click MCP Connection */}
                 <div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
-                    Connect Desktop AI Companion (1-Click MCP)
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                      Connect Desktop AI Companion (1-Click MCP)
+                    </span>
+                    {mcpConfigJson && (
+                      <button
+                        type="button"
+                        className="hud-btn"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={handleCopyMcpConfig}
+                      >
+                        {copiedMcpConfig ? '✓ Copied JSON' : 'Copy MCP JSON'}
+                      </button>
+                    )}
                   </div>
                   <div className="preset-grid">
-                    {mcpClients.map((c) => (
-                      <button
-                        key={c.client}
-                        type="button"
-                        className="chip-btn"
-                        style={c.registered ? { borderColor: '#10b981', color: '#059669', background: '#ecfdf5' } : undefined}
-                        onClick={() => handleRegisterMcp(c.client)}
-                      >
-                        {c.registered ? '✓ ' : '+ '}
-                        {clientDisplayName(c.client)}
-                      </button>
-                    ))}
+                    {mcpClients.map((c) => {
+                      const isDrift = Boolean(c.registered && c.path_mismatch);
+                      return (
+                        <button
+                          key={c.client}
+                          type="button"
+                          className="chip-btn"
+                          style={
+                            isDrift
+                              ? { borderColor: '#f59e0b', color: '#b45309', background: '#fffbeb' }
+                              : c.registered
+                                ? { borderColor: '#10b981', color: '#059669', background: '#ecfdf5' }
+                                : undefined
+                          }
+                          title={
+                            isDrift
+                              ? `Registered path differs from current app (${c.registered_command}). Click to reconnect.`
+                              : c.config_path
+                          }
+                          onClick={() => handleRegisterMcp(c.client)}
+                        >
+                          {isDrift ? '⚠ ' : c.registered ? '✓ ' : '+ '}
+                          {clientDisplayName(c.client)}
+                          {isDrift ? ' (Reconnect)' : ''}
+                        </button>
+                      );
+                    })}
                   </div>
                   {mcpToast && (
                     <div style={{ fontSize: 12, color: 'var(--indigo)', marginTop: 6 }}>{mcpToast}</div>
@@ -1887,23 +2054,163 @@ export default function App() {
             )}
 
             {/* 3. Saved Studies History (Local Mode Only — Cloud Demo is stateless) */}
-            {!apiKeyStatus.cloudMode && (
-              <div>
-                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase', fontWeight: 700 }}>
-                  Saved Studies ({studies.length})
+            {!apiKeyStatus.cloudMode && (() => {
+              const q = libraryQuery.trim().toLowerCase();
+              const filteredStudies = q
+                ? studies.filter(
+                    (st) =>
+                      st.title.toLowerCase().includes(q) ||
+                      (st.drug && st.drug.toLowerCase().includes(q)) ||
+                      (st.event_pt && st.event_pt.toLowerCase().includes(q)),
+                  )
+                : studies;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                      Saved Studies ({filteredStudies.length}{q ? ` / ${studies.length}` : ''})
+                    </span>
+                  </div>
+                  {studies.length > 0 && (
+                    <input
+                      type="search"
+                      className="modal-input"
+                      value={libraryQuery}
+                      onChange={(e) => setLibraryQuery(e.target.value)}
+                      placeholder="Filter saved studies by drug, event, or title…"
+                    />
+                  )}
+                  {filteredStudies.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 230, overflowY: 'auto' }}>
+                      {filteredStudies.map((st) => (
+                        <div
+                          key={st.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '7px 10px',
+                            borderRadius: 10,
+                            border: '1px solid rgba(15, 23, 42, 0.08)',
+                            background: activeStudy?.id === st.id ? 'rgba(99, 102, 241, 0.07)' : 'rgba(255,255,255,0.7)',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openStudy(st.id)}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              textAlign: 'left',
+                              background: 'none',
+                              border: 'none',
+                              padding: 0,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 2,
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: 13,
+                                fontWeight: 600,
+                                color: 'var(--text)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {st.title}
+                            </span>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {studyTypeLabel(st.study_type)} · {(st.created_at || '').slice(0, 10)}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${st.title}`}
+                            title="Delete study"
+                            onClick={() => handleDeleteStudy(st.id)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              fontSize: 14,
+                              padding: '2px 6px',
+                              borderRadius: 6,
+                              lineHeight: 1,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : studies.length > 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      No saved studies match &ldquo;{libraryQuery.trim()}&rdquo;.
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      No saved studies yet. Ask your AI assistant about any drug to create your first visual story.
+                    </div>
+                  )}
                 </div>
-                {studies.length > 0 ? (
-                  <div className="preset-grid" style={{ maxHeight: 190, overflowY: 'auto' }}>
-                    {studies.slice(0, 20).map((st) => (
-                      <button key={st.id} type="button" className="chip-btn" onClick={() => openStudy(st.id)}>
-                        {st.title}
+              );
+            })()}
+
+            {/* 4. Local Storage & Server Controls (Local Mode Only) */}
+            {!apiKeyStatus.cloudMode && (
+              <div
+                style={{
+                  borderTop: '1px solid rgba(15, 23, 42, 0.08)',
+                  paddingTop: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                    Local Storage &amp; Server
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>
+                    {formatBytes(health?.workspace?.db_size_bytes)} · {(health?.workspace?.cached_queries ?? 0).toLocaleString()} cached
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button type="button" className="hud-btn" onClick={handleClearCache} disabled={serverStopped}>
+                    Clear Cache
+                  </button>
+                  {!confirmShutdown ? (
+                    <button
+                      type="button"
+                      className="hud-btn"
+                      onClick={() => setConfirmShutdown(true)}
+                      disabled={serverStopped}
+                    >
+                      {serverStopped ? 'Server Stopped' : 'Stop Local Server'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="hud-btn"
+                        style={{ borderColor: '#f43f5e', color: '#e11d48' }}
+                        onClick={handleShutdownServer}
+                      >
+                        Confirm Stop
                       </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                    No saved studies yet. Ask your AI assistant about any drug to create your first visual story.
-                  </div>
+                      <button type="button" className="hud-btn" onClick={() => setConfirmShutdown(false)}>
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                </div>
+                {maintenanceToast && (
+                  <div style={{ fontSize: 12, color: 'var(--indigo)', fontWeight: 500 }}>{maintenanceToast}</div>
                 )}
               </div>
             )}

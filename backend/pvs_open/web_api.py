@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import threading
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -28,10 +30,10 @@ from pvs_open.analytics import (
     run_disproportionality,
     screen_drug_signals,
 )
-from pvs_open.config import get_settings, mask_api_key, save_openfda_api_key
-from pvs_open.mcp_installer import inspect_mcp_clients, register_mcp_client
+from pvs_open.config import clear_runtime_state, get_settings, mask_api_key, save_openfda_api_key
+from pvs_open.mcp_installer import build_generic_mcp_config_json, inspect_mcp_clients, register_mcp_client
 from pvs_open.mcp_server import mcp as mcp_server
-from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
+from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, OpenFDAError, QueryFilter
 from pvs_open.query_copilot import (
     CustomQuerySpec,
     preflight_query,
@@ -105,6 +107,7 @@ class CompareDrugsRequest(FilterPayload):
 
 class ApiKeyUpdateRequest(BaseModel):
     api_key: str | None = None
+    verify: bool = True
 
 
 class EmergingSignalsRequest(BaseModel):
@@ -156,6 +159,9 @@ class CustomQueryRequest(BaseModel):
 def create_app() -> FastAPI:
     settings = get_settings()
     store = StudyStore(settings.db_path, cache_ttl_seconds=settings.cache_ttl_seconds)
+    store.prune_cache()
+    if settings.cloud_mode:
+        store.prune_old_studies()
     client = OpenFDAClient(store=store, api_key=settings.openfda_api_key)
 
     def _base_url() -> str:
@@ -201,6 +207,16 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(OpenFDAError)
+    async def openfda_error_handler(_request: Request, exc: OpenFDAError) -> JSONResponse:
+        if exc.code == "RATE_LIMITED":
+            status = 429
+        elif exc.code in {"API_KEY_INVALID", "BAD_REQUEST"}:
+            status = 400
+        else:
+            status = 502
+        return JSONResponse(status_code=status, content={"detail": str(exc), "code": exc.code})
+
     # Lightweight per-IP sliding-window rate limiter for public cloud deployments
     if settings.rate_limit_per_min > 0:
         hits: dict[str, deque[float]] = defaultdict(deque)
@@ -223,6 +239,10 @@ def create_app() -> FastAPI:
                         content={"detail": "Rate limit exceeded. Please wait a minute and try again."},
                     )
                 bucket.append(now)
+                if len(hits) > 1000:
+                    stale = [k for k, q in hits.items() if not q or (now - q[-1]) > 60.0]
+                    for k in stale:
+                        hits.pop(k, None)
             return await call_next(request)
 
     if mcp_http_app is not None:
@@ -232,6 +252,7 @@ def create_app() -> FastAPI:
     def health() -> dict[str, Any]:
         base = _base_url()
         return {
+            "app": "pvs-open",
             "status": "ok",
             "version": __version__,
             "cloud_mode": settings.cloud_mode,
@@ -242,6 +263,25 @@ def create_app() -> FastAPI:
             "public_data_notice": PUBLIC_DATA_NOTICE,
             "workspace": store.stats(),
         }
+
+    @app.post("/api/cache/clear")
+    def api_clear_cache() -> dict[str, Any]:
+        if settings.cloud_mode:
+            raise HTTPException(status_code=403, detail="Clearing cache is disabled in Cloud Mode.")
+        return store.clear_all_cache(vacuum=True)
+
+    @app.post("/api/shutdown")
+    def api_shutdown() -> dict[str, Any]:
+        if settings.cloud_mode:
+            raise HTTPException(status_code=403, detail="Server shutdown is disabled in Cloud Mode.")
+
+        def _exit_soon() -> None:
+            time.sleep(0.35)
+            clear_runtime_state(settings.data_dir, expected_pid=os.getpid())
+            os._exit(0)
+
+        threading.Thread(target=_exit_soon, daemon=True).start()
+        return {"shutting_down": True}
 
     @app.get("/api/studies")
     def list_studies(
@@ -341,8 +381,20 @@ def create_app() -> FastAPI:
     @app.get("/api/mcp/status")
     def api_mcp_status() -> dict[str, Any]:
         if settings.cloud_mode:
-            return {"clients": [], "frozen": settings.frozen, "cloud_mode": True, "mcp_endpoint": f"{_base_url()}/mcp"}
-        return {"clients": inspect_mcp_clients(), "frozen": settings.frozen, "cloud_mode": False, "mcp_endpoint": f"{_base_url()}/mcp"}
+            return {
+                "clients": [],
+                "frozen": settings.frozen,
+                "cloud_mode": True,
+                "mcp_endpoint": f"{_base_url()}/mcp",
+                "config_json": None,
+            }
+        return {
+            "clients": inspect_mcp_clients(),
+            "frozen": settings.frozen,
+            "cloud_mode": False,
+            "mcp_endpoint": f"{_base_url()}/mcp",
+            "config_json": build_generic_mcp_config_json(),
+        }
 
     @app.post("/api/mcp/register")
     def api_mcp_register(client_name: str = Query("antigravity", alias="client")) -> dict[str, Any]:
@@ -370,10 +422,20 @@ def create_app() -> FastAPI:
     def api_set_api_key(req: ApiKeyUpdateRequest) -> dict[str, Any]:
         if settings.cloud_mode:
             raise HTTPException(status_code=403, detail="API key is managed by server environment variables in Cloud Mode.")
-        res = save_openfda_api_key(settings.data_dir, req.api_key)
+        cleaned = (req.api_key or "").strip()
+        verification: dict[str, Any] | None = None
+        if cleaned and req.verify:
+            verification = client.verify_api_key(cleaned)
+            if verification.get("valid") is False:
+                raise HTTPException(status_code=400, detail=verification["message"])
+        res = save_openfda_api_key(settings.data_dir, cleaned or None)
         live = get_settings()
         client.api_key = live.openfda_api_key
-        return res
+        return {
+            **res,
+            "verified": verification.get("valid") if verification else None,
+            "message": verification.get("message") if verification else None,
+        }
 
     @app.post("/api/explore/drug")
     def api_explore_drug(req: ExploreDrugRequest) -> dict[str, Any]:

@@ -12,10 +12,34 @@ from urllib.parse import quote
 
 import httpx
 
+from pvs_open import __version__
 from pvs_open.storage import StudyStore
 
 OPENFDA_EVENT_URL = "https://api.fda.gov/drug/event.json"
 OPENFDA_LABEL_URL = "https://api.fda.gov/drug/label.json"
+
+
+class OpenFDAError(RuntimeError):
+    """Structured error raised when openFDA rejects a request or is unreachable."""
+
+    def __init__(self, message: str, status_code: int | None = None, code: str | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
+def _extract_openfda_error(resp: httpx.Response) -> tuple[str | None, str | None]:
+    try:
+        body = resp.json()
+        err = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err, dict):
+            return (
+                str(err.get("code")) if err.get("code") else None,
+                str(err.get("message")) if err.get("message") else None,
+            )
+    except Exception:
+        pass
+    return (None, None)
 
 PUBLIC_DATA_NOTICE = (
     "Informational public data only — not medical advice. Public openFDA FAERS reports are "
@@ -241,12 +265,13 @@ class OpenFDAClient:
         url = self._build_url(
             base_url, search=search, count=count, limit=limit, skip=skip, include_key=True
         )
-        headers = {"User-Agent": "PVS-Open/0.1.0 (AI-Native Pharmacovigilance Surveillance)"}
+        headers = {"User-Agent": f"PVS-Open/{__version__} (AI-Native Pharmacovigilance Surveillance)"}
 
         client = self._external_client or httpx.Client(timeout=self.timeout)
         close_after = self._external_client is None
         try:
             last_error: Exception | None = None
+            last_status: int | None = None
             for attempt in range(5):
                 try:
                     resp = client.get(url, headers=headers)
@@ -258,7 +283,17 @@ class OpenFDAClient:
                         if use_cache and self.store is not None:
                             self.store.set_cached(base_url, cache_sig, empty_payload)
                         return empty_payload
+                    if resp.status_code in (401, 403):
+                        err_code, err_msg = _extract_openfda_error(resp)
+                        detail = f" ({err_msg})" if err_msg else ""
+                        raise OpenFDAError(
+                            f"openFDA rejected your API key (HTTP {resp.status_code}){detail}. "
+                            "Check or clear your API key in Settings & Library.",
+                            status_code=resp.status_code,
+                            code=err_code or "API_KEY_INVALID",
+                        )
                     if resp.status_code == 429:
+                        last_status = 429
                         retry_after = resp.headers.get("Retry-After")
                         wait_s: float
                         try:
@@ -267,7 +302,16 @@ class OpenFDAClient:
                             wait_s = float(2 ** (attempt + 1))
                         time.sleep(wait_s)
                         continue
+                    if 400 <= resp.status_code < 500:
+                        err_code, err_msg = _extract_openfda_error(resp)
+                        detail = err_msg or f"HTTP {resp.status_code}"
+                        raise OpenFDAError(
+                            f"openFDA could not process this query: {detail}",
+                            status_code=resp.status_code,
+                            code=err_code or "BAD_REQUEST",
+                        )
                     if resp.status_code >= 500:
+                        last_status = resp.status_code
                         time.sleep(0.8 * (attempt + 1))
                         continue
                     resp.raise_for_status()
@@ -275,10 +319,71 @@ class OpenFDAClient:
                     if use_cache and self.store is not None:
                         self.store.set_cached(base_url, cache_sig, data)
                     return data
+                except OpenFDAError:
+                    raise
                 except httpx.HTTPError as exc:
                     last_error = exc
                     time.sleep(0.6 * (attempt + 1))
-            raise RuntimeError(f"openFDA request failed after retries: {last_error}")
+            if last_status == 429:
+                raise OpenFDAError(
+                    "openFDA rate limit reached after retries. Wait a minute or add a free openFDA API key in Settings & Library.",
+                    status_code=429,
+                    code="RATE_LIMITED",
+                )
+            if last_status and last_status >= 500:
+                raise OpenFDAError(
+                    f"openFDA service is temporarily unavailable (HTTP {last_status}). Please try again shortly.",
+                    status_code=last_status,
+                    code="UPSTREAM_ERROR",
+                )
+            raise OpenFDAError(
+                f"Could not reach api.fda.gov after retries: {last_error}",
+                status_code=None,
+                code="NETWORK_ERROR",
+            )
+        finally:
+            if close_after:
+                client.close()
+
+    def verify_api_key(self, api_key: str) -> dict[str, Any]:
+        """Verify an openFDA API key with a single fast request (no retries)."""
+        cleaned = api_key.strip()
+        if not cleaned:
+            return {"valid": False, "status_code": 400, "message": "API key cannot be empty."}
+
+        url = f"{OPENFDA_EVENT_URL}?api_key={quote(cleaned, safe='')}&limit=1"
+        headers = {"User-Agent": f"PVS-Open/{__version__} (AI-Native Pharmacovigilance Surveillance)"}
+        client = self._external_client or httpx.Client(timeout=8.0)
+        close_after = self._external_client is None
+        try:
+            resp = client.get(url, headers=headers)
+            if resp.status_code in (200, 404):
+                return {"valid": True, "status_code": resp.status_code, "message": "API key verified with api.fda.gov."}
+            if resp.status_code in (401, 403):
+                _, err_msg = _extract_openfda_error(resp)
+                detail = f" ({err_msg})" if err_msg else ""
+                return {
+                    "valid": False,
+                    "status_code": resp.status_code,
+                    "message": f"Invalid openFDA API key — rejected by api.fda.gov{detail}.",
+                }
+            if resp.status_code == 429:
+                return {
+                    "valid": None,
+                    "status_code": 429,
+                    "message": "openFDA rate limit reached right now; key saved without live verification.",
+                }
+            return {
+                "valid": None,
+                "status_code": resp.status_code,
+                "message": f"openFDA returned HTTP {resp.status_code}; key saved without live verification.",
+            }
+        except httpx.HTTPError:
+            return {
+                "valid": None,
+                "status_code": None,
+                "message": "Could not reach api.fda.gov (offline or timed out); key saved without live verification.",
+            }
         finally:
             if close_after:
                 client.close()

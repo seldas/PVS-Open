@@ -1,6 +1,6 @@
 ; Inno Setup user-scope installer for PVS-Open (zero UAC admin rights required)
 #define MyAppName "PVS-Open"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "PVS-Open"
 #define MyAppURL "https://github.com/seldas/PVS-Open"
 #define MyAppExeName "PVS-Open.exe"

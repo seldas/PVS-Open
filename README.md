@@ -2,12 +2,13 @@
 
 > [!NOTE]
 > <details>
-> <summary><strong>What's New — v0.2.0 (Guided Querying &amp; Full Downloads)</strong></summary>
+> <summary><strong>What's New — v1.0.0 (Stable Release: Built to Last)</strong></summary>
 >
 > <br />
 >
 > | Version | Highlights |
 > | :--- | :--- |
+> | **v1.0.0** | **Smarter API key & error handling** — Instant check when saving an openFDA API key, clear plain-English error messages, and fast failure on invalid keys instead of silent retries.<br />**Self-cleaning storage & clean shutdown** — Automatic SQLite cache cleanup on startup, plus one-click **Clear Cache** and **Stop Local Server** controls in Settings.<br />**Rock-solid port discovery** — Automatic `/api/health` identity check and `runtime.json` handoff keep the desktop launcher and AI MCP tools in sync even if port 8788 is busy.<br />**Broader, future-proof MCP setup** — 1-click connection for **Antigravity**, **ChatGPT / Codex**, **Claude Desktop**, and **Cursor**, automatic **Path Changed** reconnect warnings if you move the app folder, and **Copy MCP JSON** for any other client.<br />**Usable Saved Studies library** — Quick text filter, study type & date labels, and one-click delete right inside Settings & Library.<br />**Safer large exports & macOS / Linux wheel** — Mid-stream error markers on CSV/JSON exports, complete offline HTML snapshots across all 9 study types, and a cross-platform Python `.whl` for one-command macOS & Linux installs. |
 > | **v0.2.0** | **Check before you pull** — For multi-filter or everyday-language questions, your AI now runs a quick pre-check first to show how many FDA reports match, catch mismatched wording, and confirm exact terms or brand-vs-generic scope.<br />**No walls of text** — Chat and page previews stay concise (at most 5 sample items) until you confirm the exact question.<br />**Friendly pause on huge queries** — Broad queries pause with a plain explanation so you can narrow filters, switch to a grouped summary, or explicitly confirm.<br />**True full downloads (CSV & JSON)** — Download every matching FDA report without silent cutoffs, with a quick free API key guide for large pulls (or automatic gentle pacing without a key).<br />**Clean custom query view** — One simple screen with your confirmed question in plain English, the exact FDA link used, a 5-row preview, and one-click CSV / JSON downloads. |
 > | **v0.1.0** | First public release: explore public FDA medication safety reports in plain English, view calm scroll-through visual stories, connect to Antigravity or ChatGPT / Codex in one click, and type `#PVS-Open --help` for starter ideas. |
 >
@@ -35,12 +36,21 @@ Want to see how it feels first? Open the **[Live Demo](https://pvs-open.onrender
 
 ## Use It With Your Own AI Assistant
 
-To ask your own questions inside **Antigravity** or **ChatGPT / Codex** and keep a personal library of everything you explore:
+To ask your own questions inside **Antigravity**, **ChatGPT / Codex**, **Claude Desktop**, **Cursor**, or any other MCP-compatible client and keep a personal library of everything you explore:
 
-1. **Download** the latest version from [Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip the folder.
+### Windows (No Python Required)
+1. **Download** `PVS-Open-1.0.0-win64-portable.zip` from [Releases](https://github.com/seldas/PVS-Open/releases/latest) and unzip the folder.
 2. **Open `PVS-Open.exe`** — a welcome page will open in your browser.
    > *Windows tip*: Because this is a new independent project, Windows may show a blue prompt the first time you open it. Click **More info → Run anyway**.
-3. **Connect your AI** — click **Antigravity** or **ChatGPT / Codex** on the welcome page, then restart that app.
+3. **Connect your AI** — click your AI client on the welcome page (or click **Copy MCP Config (JSON)** for any other client), then restart that app.
+
+### macOS & Linux (Python 3.10+, No Node.js Required)
+Install the self-contained wheel (includes the built web interface) and launch:
+```bash
+pip install https://github.com/seldas/PVS-Open/releases/latest/download/pvs_open-1.0.0-py3-none-any.whl
+pvs-open
+```
+Then click your AI client on the welcome page that opens in your browser.
 
 *(Optional)* If you plan to ask lots of questions every day, click **`⚙ Settings & Library`** in the top-right corner to add a free key from [open.fda.gov](https://open.fda.gov/apis/authentication/).
 

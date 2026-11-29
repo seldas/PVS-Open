@@ -7,7 +7,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    let message = text || `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed.detail === 'string') {
+        message = parsed.detail;
+      }
+    } catch {
+      // keep raw text
+    }
+    throw new Error(message);
   }
   return res.json() as Promise<T>;
 }
@@ -21,7 +30,8 @@ export const api = {
   rerunDiff: (id: string) =>
     request<StudyDetail>(`/api/studies/${encodeURIComponent(id)}/rerun-diff`, { method: 'POST' }),
 
-  mcpStatus: () => request<{ clients: McpClientStatus[]; frozen: boolean }>('/api/mcp/status'),
+  mcpStatus: () =>
+    request<{ clients: McpClientStatus[]; frozen: boolean; config_json?: string | null }>('/api/mcp/status'),
   registerMcp: (client: string) =>
     request<{ client: string; config_path: string; registered: boolean }>(
       `/api/mcp/register?client=${encodeURIComponent(client)}`,
@@ -38,9 +48,22 @@ export const api = {
       data_dir: string | null;
     }>('/api/settings'),
   saveApiKey: (apiKey: string | null) =>
-    request<{ has_openfda_api_key: boolean; masked_key: string | null }>('/api/settings/api-key', {
+    request<{
+      has_openfda_api_key: boolean;
+      masked_key: string | null;
+      verified?: boolean | null;
+      message?: string | null;
+    }>('/api/settings/api-key', {
       method: 'POST',
       body: JSON.stringify({ api_key: apiKey }),
+    }),
+  clearCache: () =>
+    request<{ cleared_entries: number; db_size_bytes: number }>('/api/cache/clear', {
+      method: 'POST',
+    }),
+  shutdownServer: () =>
+    request<{ shutting_down: boolean }>('/api/shutdown', {
+      method: 'POST',
     }),
 
   exploreDrug: (body: Record<string, unknown>) =>
