@@ -283,10 +283,11 @@ def create_app() -> FastAPI:
                 content,
                 headers={"Content-Disposition": f'attachment; filename="{study_id}-snapshot.html"'},
             )
+        cloud_export_cap = 5000 if settings.cloud_mode else None
         if fmt == "json":
             if study.get("study_type") == "custom_query":
                 return StreamingResponse(
-                    stream_custom_query_json(client, study),
+                    stream_custom_query_json(client, study, max_records=cloud_export_cap),
                     media_type="application/json; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{study_id}.json"'},
                 )
@@ -305,7 +306,7 @@ def create_app() -> FastAPI:
             )
         if study.get("study_type") == "custom_query":
             return StreamingResponse(
-                stream_custom_query_csv(client, study),
+                stream_custom_query_csv(client, study, max_records=cloud_export_cap),
                 media_type="text/csv; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{study_id}.csv"'},
             )

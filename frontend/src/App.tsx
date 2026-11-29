@@ -1649,29 +1649,96 @@ export default function App() {
                         return (
                           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                             {pendingLargeDownload && isLarge && (
-                              <div className="cq-card" style={{ borderColor: 'rgba(217, 119, 6, 0.35)', background: 'rgba(255, 251, 235, 0.92)' }}>
-                                <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.5 }}>
-                                  <strong>Confirm full streaming download ({pendingLargeDownload.toUpperCase()}):</strong>{' '}
-                                  This will stream all <strong>{totalCount.toLocaleString()}</strong> matching FAERS records
-                                  (~{estPages.toLocaleString()} openFDA API pages, using automatic date sharding if &gt;25,000).
-                                  {!apiKeyStatus.hasKey && (
-                                    <span style={{ color: '#b45309' }}>
-                                      {' '}No openFDA API key is active (40 req/min limit), so large downloads may take longer.
-                                    </span>
-                                  )}
-                                </div>
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                  <a
-                                    className="hud-btn hud-btn-primary"
-                                    href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
-                                    onClick={() => setPendingLargeDownload(null)}
-                                  >
-                                    Confirm &amp; Download All {totalCount.toLocaleString()} Rows
-                                  </a>
-                                  <button type="button" className="hud-btn" onClick={() => setPendingLargeDownload(null)}>
-                                    Cancel
-                                  </button>
-                                </div>
+                              <div className="cq-card" style={{ borderColor: 'rgba(217, 119, 6, 0.35)', background: 'rgba(255, 251, 235, 0.94)' }}>
+                                {apiKeyStatus.cloudMode ? (
+                                  <>
+                                    <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55 }}>
+                                      <strong>Cloud Demo Export Limit (5,000 rows):</strong>{' '}
+                                      This query matches <strong>{totalCount.toLocaleString()}</strong> FAERS records.
+                                      The online demo streams up to <strong>5,000 rows</strong> to keep the shared server fast.
+                                      Download the local desktop app for unlimited full streaming.
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                      <a
+                                        className="hud-btn hud-btn-primary"
+                                        href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
+                                        onClick={() => setPendingLargeDownload(null)}
+                                      >
+                                        Download First 5,000 Rows ({pendingLargeDownload.toUpperCase()})
+                                      </a>
+                                      <a
+                                        className="hud-btn"
+                                        href="https://github.com/seldas/PVS-Open/releases/latest"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        Get Local App (Unlimited) ↗
+                                      </a>
+                                      <button type="button" className="hud-btn" onClick={() => setPendingLargeDownload(null)}>
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : !apiKeyStatus.hasKey ? (
+                                  <>
+                                    <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55 }}>
+                                      <strong>Recommended before downloading {totalCount.toLocaleString()} rows (~{estPages.toLocaleString()} pages):</strong>{' '}
+                                      No openFDA API key is set (default limit: <strong>40 req/min</strong>).
+                                      Adding a free key takes ~30 seconds and boosts speed 6x (240 req/min, 120k/day):
+                                    </div>
+                                    <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: 'var(--text-dim)', lineHeight: 1.55 }}>
+                                      <li>
+                                        Request a free key at{' '}
+                                        <a href="https://open.fda.gov/apis/authentication/" target="_blank" rel="noreferrer" style={{ color: 'var(--indigo)', fontWeight: 600 }}>
+                                          open.fda.gov/apis/authentication ↗
+                                        </a>
+                                      </li>
+                                      <li>Paste it into <strong>Settings &amp; Library → openFDA API Key</strong>.</li>
+                                    </ol>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
+                                      <button
+                                        type="button"
+                                        className="hud-btn hud-btn-primary"
+                                        onClick={() => {
+                                          setPendingLargeDownload(null);
+                                          setModalOpen(true);
+                                        }}
+                                      >
+                                        Add Free API Key
+                                      </button>
+                                      <a
+                                        className="hud-btn"
+                                        href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
+                                        onClick={() => setPendingLargeDownload(null)}
+                                      >
+                                        Proceed Without Key (Smooth Paced Mode)
+                                      </a>
+                                      <button type="button" className="hud-btn" onClick={() => setPendingLargeDownload(null)}>
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.5 }}>
+                                      <strong>Confirm full streaming download ({pendingLargeDownload.toUpperCase()}):</strong>{' '}
+                                      This will stream all <strong>{totalCount.toLocaleString()}</strong> matching FAERS records
+                                      (~{estPages.toLocaleString()} openFDA API pages, using automatic date sharding if &gt;25,000).
+                                    </div>
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                      <a
+                                        className="hud-btn hud-btn-primary"
+                                        href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
+                                        onClick={() => setPendingLargeDownload(null)}
+                                      >
+                                        Confirm &amp; Download All {totalCount.toLocaleString()} Rows
+                                      </a>
+                                      <button type="button" className="hud-btn" onClick={() => setPendingLargeDownload(null)}>
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             )}
 

@@ -630,6 +630,35 @@ def _build_narrowing_options(
     return opts[:4]
 
 
+def _build_api_key_recommendation(
+    client: OpenFDAClient,
+    total_matching: int,
+    group_by: str | None,
+) -> dict[str, Any] | None:
+    """Detect large raw-case queries running without an openFDA API key and return a concise setup guide."""
+    if getattr(client, "api_key", None):
+        return None
+    if group_by or total_matching <= BROAD_CASES_THRESHOLD:
+        return None
+    est_pages = max(1, (total_matching + 999) // 1000)
+    return {
+        "recommended": True,
+        "estimated_api_pages": est_pages,
+        "reason": (
+            f"This query matches {total_matching:,} records (~{est_pages:,} openFDA pages) and no openFDA API key is active. "
+            "Without a key, openFDA limits requests to 40/min (1,000/day)."
+        ),
+        "setup_guide": [
+            "Get a free API key in ~30s at https://open.fda.gov/apis/authentication/ (raises quota to 240 req/min & 120,000/day).",
+            "Paste it into PVS-Open Web Companion -> Settings & Library -> openFDA API Key.",
+        ],
+        "fallback_without_key": (
+            "If you prefer to proceed without an API key, confirm and PVS-Open will automatically switch to "
+            "smooth paced mode (~1.55s/page) so full streaming export finishes cleanly without 429 truncation."
+        ),
+    }
+
+
 def preflight_query(
     client: OpenFDAClient,
     spec: CustomQuerySpec,
@@ -845,6 +874,9 @@ def preflight_query(
         compact_payload["facet_glimpse"] = facet_glimpse
     if narrowing_options:
         compact_payload["narrowing_options"] = narrowing_options
+    api_key_rec = _build_api_key_recommendation(client, final_count, group_by)
+    if api_key_rec:
+        compact_payload["api_key_recommendation"] = api_key_rec
     if group_by:
         compact_payload["group_by"] = group_by
     return compact_payload
@@ -970,9 +1002,9 @@ def run_custom_query(
         )
         override_option = (
             f"If you still want to proceed without narrowing, reply to confirm and I will override this guardrail "
-            f"to fetch a sample of up to {capped} records (previewing 5 items, with full CSV/JSON download)."
+            f"(previewing 5 items in chat, with full {total_matching:,}-row streaming CSV/JSON download)."
         )
-        return {
+        blocked_payload: dict[str, Any] = {
             "status": "blocked_too_broad",
             "study_type": "custom_query",
             "plain_explanation": plain_explanation,
@@ -984,12 +1016,17 @@ def run_custom_query(
             "ai_guidance": (
                 "EXECUTION PAUSED BY BROAD-QUERY GUARDRAIL. "
                 "1) Clearly tell the user `block_reason` so they understand WHY it was paused (speed, readability, token budget). "
-                "2) Offer the `narrowing_options` (narrow filters or switch to `group_by`). "
-                "3) Clearly mention `override_option` so the user knows they can override if needed. "
-                "4) NEVER set `confirmed_broad=True` silently on your own — ONLY re-call `openfda_run_query(..., confirmed_broad=True)` "
+                "2) If `api_key_recommendation` is present, show the free API key guide first so large downloads run 6x faster without pacing. "
+                "3) Offer `narrowing_options` (narrow filters or switch to `group_by`). "
+                "4) Clearly mention `override_option` (and that without a key, smooth pacing will be used if they insist). "
+                "5) NEVER set `confirmed_broad=True` silently on your own — ONLY re-call `openfda_run_query(..., confirmed_broad=True)` "
                 "AFTER the user explicitly confirms they want to override."
             ),
         }
+        api_key_rec = _build_api_key_recommendation(client, total_matching, gb)
+        if api_key_rec:
+            blocked_payload["api_key_recommendation"] = api_key_rec
+        return blocked_payload
 
     filter_pills = [{"label": st["label"], "value": st["value_display"]} for st in steps]
 
@@ -1083,11 +1120,15 @@ _CASE_CSV_HEADERS = [
 ]
 
 
-def stream_custom_query_csv(client: OpenFDAClient, study: dict[str, Any]) -> Iterator[str]:
+def stream_custom_query_csv(
+    client: OpenFDAClient,
+    study: dict[str, Any],
+    max_records: int | None = None,
+) -> Iterator[str]:
     """
-    Stream 100% of matching records for a `custom_query` study as CSV chunks without truncation.
+    Stream matching records for a `custom_query` study as CSV chunks.
     - Aggregate mode: yields all aggregated buckets immediately.
-    - Cases mode: streams EVERY matching FAERS record via `client.iter_all_events` (limit=1000 + date sharding).
+    - Cases mode: streams matching FAERS records via `client.iter_all_events` (limit=1000 + date sharding + smooth pacing).
     """
     payload = study.get("payload") or {}
     mode = payload.get("mode")
@@ -1118,6 +1159,7 @@ def stream_custom_query_csv(client: OpenFDAClient, study: dict[str, Any]) -> Ite
         search or None,
         date_from=qspec.get("date_from"),
         date_to=qspec.get("date_to"),
+        max_records=max_records,
     ):
         flat = _flatten_case_record(raw_rec)
         buf = io.StringIO()
@@ -1126,9 +1168,13 @@ def stream_custom_query_csv(client: OpenFDAClient, study: dict[str, Any]) -> Ite
         yield buf.getvalue()
 
 
-def stream_custom_query_json(client: OpenFDAClient, study: dict[str, Any]) -> Iterator[str]:
+def stream_custom_query_json(
+    client: OpenFDAClient,
+    study: dict[str, Any],
+    max_records: int | None = None,
+) -> Iterator[str]:
     """
-    Stream 100% of matching records for a `custom_query` study as valid JSON without truncation.
+    Stream matching records for a `custom_query` study as valid JSON.
     """
     payload = study.get("payload") or {}
     mode = payload.get("mode")
@@ -1161,6 +1207,7 @@ def stream_custom_query_json(client: OpenFDAClient, study: dict[str, Any]) -> It
         search or None,
         date_from=qspec.get("date_from"),
         date_to=qspec.get("date_to"),
+        max_records=max_records,
     ):
         flat = _flatten_case_record(raw_rec)
         item_json = "    " + json.dumps(flat, ensure_ascii=False)

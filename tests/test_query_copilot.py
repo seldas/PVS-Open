@@ -105,8 +105,17 @@ class _FakeOpenFDAClient:
         records = self._all_sample_records()[:max_records]
         return {"total": 180, "fetched": len(records), "results": records, "query": search}
 
-    def iter_all_events(self, search: str | None, date_from: str | None = None, date_to: str | None = None, page_size: int = 1000):
-        yield from self._all_sample_records()
+    def iter_all_events(
+        self,
+        search: str | None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        page_size: int = 1000,
+        max_records: int | None = None,
+        pace_without_key: bool = True,
+    ):
+        recs = self._all_sample_records()
+        yield from (recs[:max_records] if max_records is not None else recs)
 
 
 def test_preflight_catches_zero_hit_reaction_and_suggests_meddra_pts() -> None:
@@ -248,6 +257,9 @@ def test_broad_query_hard_brake_in_preflight_and_execution() -> None:
     assert "token" in blocked["block_reason"].lower()
     assert "override" in blocked["override_option"].lower()
     assert "NEVER set `confirmed_broad=True`" in blocked["ai_guidance"]
+    assert "api_key_recommendation" in blocked  # No API key on _FakeOpenFDAClient -> smart guide triggered!
+    assert "open.fda.gov/apis/authentication" in blocked["api_key_recommendation"]["setup_guide"][0]
+    assert "smooth paced mode" in blocked["api_key_recommendation"]["fallback_without_key"].lower()
     assert "all_items" not in blocked
 
     # 3) Switching to aggregated group_by OR setting confirmed_broad=True unlocks execution

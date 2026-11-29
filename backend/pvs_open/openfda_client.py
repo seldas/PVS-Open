@@ -247,7 +247,7 @@ class OpenFDAClient:
         close_after = self._external_client is None
         try:
             last_error: Exception | None = None
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     resp = client.get(url, headers=headers)
                     if resp.status_code == 404:
@@ -258,8 +258,17 @@ class OpenFDAClient:
                         if use_cache and self.store is not None:
                             self.store.set_cached(base_url, cache_sig, empty_payload)
                         return empty_payload
-                    if resp.status_code == 429 or resp.status_code >= 500:
-                        time.sleep(0.6 * (attempt + 1))
+                    if resp.status_code == 429:
+                        retry_after = resp.headers.get("Retry-After")
+                        wait_s: float
+                        try:
+                            wait_s = max(1.0, min(float(retry_after), 60.0)) if retry_after else float(2 ** (attempt + 1))
+                        except ValueError:
+                            wait_s = float(2 ** (attempt + 1))
+                        time.sleep(wait_s)
+                        continue
+                    if resp.status_code >= 500:
+                        time.sleep(0.8 * (attempt + 1))
                         continue
                     resp.raise_for_status()
                     data = resp.json()
@@ -268,7 +277,7 @@ class OpenFDAClient:
                     return data
                 except httpx.HTTPError as exc:
                     last_error = exc
-                    time.sleep(0.5 * (attempt + 1))
+                    time.sleep(0.6 * (attempt + 1))
             raise RuntimeError(f"openFDA request failed after retries: {last_error}")
         finally:
             if close_after:
@@ -343,15 +352,22 @@ class OpenFDAClient:
         date_from: str | None = None,
         date_to: str | None = None,
         page_size: int = 1000,
+        max_records: int | None = None,
+        pace_without_key: bool = True,
     ) -> Iterator[dict[str, Any]]:
         """
-        Stream ALL matching FAERS event records without truncation.
+        Stream matching FAERS event records cleanly.
         - Uses openFDA's maximum page size (limit=1000) for 10x faster pagination.
         - Automatically applies binary `receivedate` sharding whenever a query exceeds
-          openFDA's 25,000-record `skip` window, yielding every matching record cleanly.
+          openFDA's 25,000-record `skip` window (with +2 day UTC safety margin).
+        - Applies smooth request pacing (~1.55s/page) when no API key is set on multi-page
+          streams so downloads stay safely under openFDA's 40 req/min limit without 429 truncation.
+        - Optional `max_records` cap (used in Cloud Demo Mode; None = 100% unlimited locally).
         """
         max_skip_window = 25000
         eff_page = min(max(1, page_size), 1000)
+        yielded_total = 0
+        pages_fetched = 0
 
         def _parse_yyyymmdd(s: str | None, fallback: date) -> date:
             if not s:
@@ -367,11 +383,19 @@ class OpenFDAClient:
             return cleaned
 
         def _stream_window(expr: str, total_hint: int) -> Iterator[dict[str, Any]]:
+            nonlocal yielded_total, pages_fetched
             skip = 0
             fetched = 0
             cap = min(total_hint, max_skip_window)
             while fetched < cap and skip <= max_skip_window:
-                batch_limit = min(eff_page, cap - fetched)
+                if max_records is not None and yielded_total >= max_records:
+                    return
+                remaining_global = (max_records - yielded_total) if max_records is not None else cap
+                batch_limit = min(eff_page, cap - fetched, remaining_global)
+                if batch_limit <= 0:
+                    return
+                if pace_without_key and not self.api_key and pages_fetched > 0:
+                    time.sleep(1.55)
                 data = self._request_json(
                     OPENFDA_EVENT_URL,
                     search=expr or None,
@@ -379,17 +403,23 @@ class OpenFDAClient:
                     skip=skip,
                     use_cache=False,
                 )
+                pages_fetched += 1
                 batch = data.get("results", [])
                 if not batch:
                     break
                 for rec in batch:
                     yield rec
+                    yielded_total += 1
+                    if max_records is not None and yielded_total >= max_records:
+                        return
                 fetched += len(batch)
                 skip += len(batch)
                 if len(batch) < batch_limit:
                     break
 
         def _stream_sharded(base_expr: str, lo: date, hi: date) -> Iterator[dict[str, Any]]:
+            if max_records is not None and yielded_total >= max_records:
+                return
             shard_clause = f"receivedate:[{lo.strftime('%Y%m%d')}+TO+{hi.strftime('%Y%m%d')}]"
             shard_expr = combine_clauses([base_expr, shard_clause])
             shard_total = self.count_total(shard_expr, use_cache=False)
@@ -407,14 +437,14 @@ class OpenFDAClient:
         total = self.count_total(expr or None, use_cache=False)
         if total <= 0:
             return
-        if total <= max_skip_window:
+        if total <= max_skip_window or (max_records is not None and max_records <= max_skip_window):
             yield from _stream_window(expr, total)
             return
 
         lo_str = normalize_date_bound(date_from, is_end=False)
         hi_str = normalize_date_bound(date_to, is_end=True)
         lo_date = _parse_yyyymmdd(lo_str, date(2004, 1, 1))
-        hi_date = _parse_yyyymmdd(hi_str, date.today())
+        hi_date = _parse_yyyymmdd(hi_str, date.today() + timedelta(days=2))
         if hi_date < lo_date:
             lo_date, hi_date = hi_date, lo_date
         base_expr = _strip_receivedate(expr)
