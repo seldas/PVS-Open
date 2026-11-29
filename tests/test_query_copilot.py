@@ -6,7 +6,15 @@ import json
 from typing import Any
 
 from pvs_open.analytics import export_study_to_csv, export_study_to_json, export_study_to_markdown
-from pvs_open.query_copilot import CustomQuerySpec, preflight_query, resolve_terms, run_custom_query
+from pvs_open.openfda_client import OpenFDAClient
+from pvs_open.query_copilot import (
+    CustomQuerySpec,
+    preflight_query,
+    resolve_terms,
+    run_custom_query,
+    stream_custom_query_csv,
+    stream_custom_query_json,
+)
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 
 
@@ -67,8 +75,8 @@ class _FakeOpenFDAClient:
             return [{"term": "US", "count": 120}, {"term": "JP", "count": 60}]
         return []
 
-    def fetch_events(self, search: str, max_records: int = 100) -> dict[str, Any]:
-        records = [
+    def _all_sample_records(self) -> list[dict[str, Any]]:
+        return [
             {
                 "safetyreportid": f"1000{i}",
                 "receivedate": f"2025010{i}",
@@ -92,7 +100,13 @@ class _FakeOpenFDAClient:
             }
             for i in range(1, 9)
         ]
+
+    def fetch_events(self, search: str, max_records: int = 100) -> dict[str, Any]:
+        records = self._all_sample_records()[:max_records]
         return {"total": 180, "fetched": len(records), "results": records, "query": search}
+
+    def iter_all_events(self, search: str | None, date_from: str | None = None, date_to: str | None = None, page_size: int = 1000):
+        yield from self._all_sample_records()
 
 
 def test_preflight_catches_zero_hit_reaction_and_suggests_meddra_pts() -> None:
@@ -147,11 +161,11 @@ def test_run_custom_query_caps_preview_at_five_and_exports_all() -> None:
     assert "count=patient.reaction.reactionmeddrapt.exact" in agg["api_url"]
     assert "Public FDA FAERS reports matching" in agg["plain_explanation"]
 
-    # 2) Cases mode + CSV / JSON / Markdown / HTML snapshot export
+    # 2) Cases mode: preview fetches only 5 records, while streaming CSV/JSON exports ALL records untruncated
     cases = run_custom_query(client, spec, group_by=None, max_items=50)  # type: ignore[arg-type]
     assert cases["mode"] == "cases"
     assert len(cases["preview_items"]) == 5
-    assert len(cases["all_items"]) == 8
+    assert cases["totals"]["streaming_full_export"] is True
 
     fake_study = {
         "id": "std_test_cq",
@@ -160,12 +174,13 @@ def test_run_custom_query_caps_preview_at_five_and_exports_all() -> None:
         "created_at": "2026-11-28T00:00:00Z",
         "payload": cases,
     }
-    csv_out = export_study_to_csv(fake_study)
+    csv_out = "".join(stream_custom_query_csv(client, fake_study))  # type: ignore[arg-type]
     assert "safetyreportid" in csv_out
-    assert "10008" in csv_out  # All 8 rows exported, not just 5 preview!
+    assert "10008" in csv_out  # All 8 rows streamed, not just 5 preview!
 
-    json_out = json.loads(export_study_to_json(fake_study))
+    json_out = json.loads("".join(stream_custom_query_json(client, fake_study)))  # type: ignore[arg-type]
     assert len(json_out["items"]) == 8
+    assert json_out["items"][-1]["safetyreportid"] == "10008"
     assert json_out["api_url"] == cases["api_url"]
 
     md_out = export_study_to_markdown(fake_study)
@@ -174,6 +189,46 @@ def test_run_custom_query_caps_preview_at_five_and_exports_all() -> None:
     html_out = export_study_to_snapshot_html(fake_study)
     assert "Confirmed openFDA Query" in html_out
     assert "Result Preview (Max 5)" in html_out
+
+
+def test_iter_all_events_binary_date_sharding_above_25000(monkeypatch: Any) -> None:
+    """Verify OpenFDAClient.iter_all_events splits date ranges when total > 25,000."""
+    client = OpenFDAClient()
+    shard_queries: list[str] = []
+
+    def fake_request_json(
+        base_url: str,
+        search: str | None = None,
+        count: str | None = None,
+        limit: int | None = None,
+        skip: int | None = None,
+        use_cache: bool = True,
+    ) -> dict[str, Any]:
+        s = search or ""
+        # Full 2024 range exceeds 25,000 -> forces binary split into H1 and H2
+        if "receivedate:[20240101+TO+20241231]" in s:
+            return {"meta": {"results": {"total": 30000}}, "results": []}
+        # Sub-shards each have 2 synthetic records
+        if limit == 1:
+            shard_queries.append(s)
+            return {"meta": {"results": {"total": 2}}, "results": []}
+        tag = "H1" if "20240101" in s else "H2"
+        return {
+            "meta": {"results": {"total": 2}},
+            "results": [{"safetyreportid": f"{tag}-1"}, {"safetyreportid": f"{tag}-2"}],
+        }
+
+    monkeypatch.setattr(client, "_request_json", fake_request_json)
+    rows = list(
+        client.iter_all_events(
+            'occurcountry:"US"+AND+receivedate:[20240101+TO+20241231]',
+            date_from="2024-01-01",
+            date_to="2024-12-31",
+        )
+    )
+    assert len(rows) == 4
+    assert [r["safetyreportid"] for r in rows] == ["H1-1", "H1-2", "H2-1", "H2-2"]
+    assert len(shard_queries) == 2
 
 
 def test_broad_query_hard_brake_in_preflight_and_execution() -> None:

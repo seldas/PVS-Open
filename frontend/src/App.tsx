@@ -267,6 +267,7 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingLargeDownload, setPendingLargeDownload] = useState<'csv' | 'json' | null>(null);
 
   async function refresh(selectId?: string) {
     const [h, list, mcpInfo, cfg] = await Promise.all([
@@ -1603,7 +1604,7 @@ export default function App() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
                           <div className="cq-section-label">Result Preview (Max 5 Items)</div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                            Showing {preview.length} of {Number(totals.fetched_items || 0).toLocaleString()} fetched ·{' '}
+                            Previewing {preview.length} of{' '}
                             <strong>{Number(totals.total_matching_reports || 0).toLocaleString()}</strong> total in FAERS
                           </div>
                         </div>
@@ -1635,18 +1636,80 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* 3. Download All */}
-                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
-                        <a className="hud-btn hud-btn-primary" href={`/api/studies/${activeStudy.id}/export?fmt=csv`}>
-                          Download All (CSV)
-                        </a>
-                        <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=json`}>
-                          Download All (JSON)
-                        </a>
-                        <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
-                          Save Snapshot (.html)
-                        </a>
-                      </div>
+                      {/* 3. Full Untruncated Streaming Download */}
+                      {(() => {
+                        const isCases = p.mode === 'cases';
+                        const totalCount = isCases
+                          ? Number(totals.total_matching_reports || 0)
+                          : Number(totals.fetched_items || 0);
+                        const isLarge = isCases && totalCount > 5000;
+                        const estPages = Math.max(1, Math.ceil(totalCount / 1000));
+                        const csvHref = `/api/studies/${activeStudy.id}/export?fmt=csv`;
+                        const jsonHref = `/api/studies/${activeStudy.id}/export?fmt=json`;
+                        return (
+                          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                            {pendingLargeDownload && isLarge && (
+                              <div className="cq-card" style={{ borderColor: 'rgba(217, 119, 6, 0.35)', background: 'rgba(255, 251, 235, 0.92)' }}>
+                                <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.5 }}>
+                                  <strong>Confirm full streaming download ({pendingLargeDownload.toUpperCase()}):</strong>{' '}
+                                  This will stream all <strong>{totalCount.toLocaleString()}</strong> matching FAERS records
+                                  (~{estPages.toLocaleString()} openFDA API pages, using automatic date sharding if &gt;25,000).
+                                  {!apiKeyStatus.hasKey && (
+                                    <span style={{ color: '#b45309' }}>
+                                      {' '}No openFDA API key is active (40 req/min limit), so large downloads may take longer.
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                  <a
+                                    className="hud-btn hud-btn-primary"
+                                    href={pendingLargeDownload === 'csv' ? csvHref : jsonHref}
+                                    onClick={() => setPendingLargeDownload(null)}
+                                  >
+                                    Confirm &amp; Download All {totalCount.toLocaleString()} Rows
+                                  </a>
+                                  <button type="button" className="hud-btn" onClick={() => setPendingLargeDownload(null)}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                              {isLarge ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="hud-btn hud-btn-primary"
+                                    onClick={() => setPendingLargeDownload('csv')}
+                                  >
+                                    Download All {totalCount.toLocaleString()} Rows (CSV)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="hud-btn"
+                                    onClick={() => setPendingLargeDownload('json')}
+                                  >
+                                    Download All {totalCount.toLocaleString()} Rows (JSON)
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <a className="hud-btn hud-btn-primary" href={csvHref}>
+                                    Download All {totalCount.toLocaleString()} Rows (CSV)
+                                  </a>
+                                  <a className="hud-btn" href={jsonHref}>
+                                    Download All {totalCount.toLocaleString()} Rows (JSON)
+                                  </a>
+                                </>
+                              )}
+                              <a className="hud-btn" href={`/api/studies/${activeStudy.id}/export?fmt=html`}>
+                                Save Snapshot (.html)
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <PublicDisclaimerFooter />
                     </div>
                   )}

@@ -32,7 +32,14 @@ from pvs_open.analytics import (
 )
 from pvs_open.config import get_settings, is_frozen
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
-from pvs_open.query_copilot import CustomQuerySpec, preflight_query, resolve_terms, run_custom_query
+from pvs_open.query_copilot import (
+    CustomQuerySpec,
+    preflight_query,
+    resolve_terms,
+    run_custom_query,
+    stream_custom_query_csv,
+    stream_custom_query_json,
+)
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 from pvs_open.storage import StudyStore
 
@@ -481,13 +488,32 @@ def openfda_get_study(study_id: str) -> str:
 
 @mcp.tool()
 def openfda_export_study(study_id: str, fmt: str = "html") -> str:
-    """Export a saved study to PVSOpenData/exports/ as a standalone interactive HTML snapshot, JSON, Markdown brief, or CSV."""
-    settings, store, _ = _runtime()
+    """Export a saved study to PVSOpenData/exports/ as a standalone interactive HTML snapshot, full JSON, Markdown brief, or full CSV."""
+    settings, store, client = _runtime()
     study = store.get_study(study_id)
     if not study:
         return _to_json({"error": f"Study '{study_id}' not found."})
 
     norm = fmt.lower().strip()
+    if study.get("study_type") == "custom_query" and norm in ("csv", "json"):
+        ext = norm
+        out_path = settings.exports_dir / f"{study_id}.{ext}"
+        stream = stream_custom_query_csv(client, study) if norm == "csv" else stream_custom_query_json(client, study)
+        total_bytes = 0
+        with out_path.open("w", encoding="utf-8", newline="") as fh:
+            for chunk in stream:
+                fh.write(chunk)
+                total_bytes += len(chunk.encode("utf-8"))
+        return _to_json(
+            {
+                "study_id": study_id,
+                "format": ext,
+                "export_path": str(out_path),
+                "bytes_written": total_bytes,
+                "full_untruncated_export": True,
+            }
+        )
+
     if norm == "html":
         ext = "html"
         content = export_study_to_snapshot_html(study)

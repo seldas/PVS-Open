@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -334,6 +336,89 @@ class OpenFDAClient:
             "results": all_results,
             "query": search,
         }
+
+    def iter_all_events(
+        self,
+        search: str | None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        page_size: int = 1000,
+    ) -> Iterator[dict[str, Any]]:
+        """
+        Stream ALL matching FAERS event records without truncation.
+        - Uses openFDA's maximum page size (limit=1000) for 10x faster pagination.
+        - Automatically applies binary `receivedate` sharding whenever a query exceeds
+          openFDA's 25,000-record `skip` window, yielding every matching record cleanly.
+        """
+        max_skip_window = 25000
+        eff_page = min(max(1, page_size), 1000)
+
+        def _parse_yyyymmdd(s: str | None, fallback: date) -> date:
+            if not s:
+                return fallback
+            try:
+                return datetime.strptime(s[:8], "%Y%m%d").date()
+            except ValueError:
+                return fallback
+
+        def _strip_receivedate(expr: str) -> str:
+            cleaned = re.sub(r"(?:^|\+AND\+)receivedate:\[[^\]]+\]", "", expr)
+            cleaned = re.sub(r"^\+AND\+", "", cleaned).strip()
+            return cleaned
+
+        def _stream_window(expr: str, total_hint: int) -> Iterator[dict[str, Any]]:
+            skip = 0
+            fetched = 0
+            cap = min(total_hint, max_skip_window)
+            while fetched < cap and skip <= max_skip_window:
+                batch_limit = min(eff_page, cap - fetched)
+                data = self._request_json(
+                    OPENFDA_EVENT_URL,
+                    search=expr or None,
+                    limit=batch_limit,
+                    skip=skip,
+                    use_cache=False,
+                )
+                batch = data.get("results", [])
+                if not batch:
+                    break
+                for rec in batch:
+                    yield rec
+                fetched += len(batch)
+                skip += len(batch)
+                if len(batch) < batch_limit:
+                    break
+
+        def _stream_sharded(base_expr: str, lo: date, hi: date) -> Iterator[dict[str, Any]]:
+            shard_clause = f"receivedate:[{lo.strftime('%Y%m%d')}+TO+{hi.strftime('%Y%m%d')}]"
+            shard_expr = combine_clauses([base_expr, shard_clause])
+            shard_total = self.count_total(shard_expr, use_cache=False)
+            if shard_total <= 0:
+                return
+            if shard_total <= max_skip_window or lo >= hi:
+                yield from _stream_window(shard_expr, shard_total)
+                return
+            span_days = (hi - lo).days
+            mid = lo + timedelta(days=span_days // 2)
+            yield from _stream_sharded(base_expr, lo, mid)
+            yield from _stream_sharded(base_expr, mid + timedelta(days=1), hi)
+
+        expr = search or ""
+        total = self.count_total(expr or None, use_cache=False)
+        if total <= 0:
+            return
+        if total <= max_skip_window:
+            yield from _stream_window(expr, total)
+            return
+
+        lo_str = normalize_date_bound(date_from, is_end=False)
+        hi_str = normalize_date_bound(date_to, is_end=True)
+        lo_date = _parse_yyyymmdd(lo_str, date(2004, 1, 1))
+        hi_date = _parse_yyyymmdd(hi_str, date.today())
+        if hi_date < lo_date:
+            lo_date, hi_date = hi_date, lo_date
+        base_expr = _strip_receivedate(expr)
+        yield from _stream_sharded(base_expr, lo_date, hi_date)
 
     def fetch_drug_labels(self, drug: str, limit: int = 5) -> list[dict[str, Any]]:
         """Fetch SPL drug label records from openFDA drug/label endpoint."""

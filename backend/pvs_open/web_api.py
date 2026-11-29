@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -32,7 +32,14 @@ from pvs_open.config import get_settings, mask_api_key, save_openfda_api_key
 from pvs_open.mcp_installer import inspect_mcp_clients, register_mcp_client
 from pvs_open.mcp_server import mcp as mcp_server
 from pvs_open.openfda_client import PUBLIC_DATA_NOTICE, OpenFDAClient, QueryFilter
-from pvs_open.query_copilot import CustomQuerySpec, preflight_query, resolve_terms, run_custom_query
+from pvs_open.query_copilot import (
+    CustomQuerySpec,
+    preflight_query,
+    resolve_terms,
+    run_custom_query,
+    stream_custom_query_csv,
+    stream_custom_query_json,
+)
 from pvs_open.snapshot_html import export_study_to_snapshot_html
 from pvs_open.storage import StudyStore
 
@@ -277,6 +284,12 @@ def create_app() -> FastAPI:
                 headers={"Content-Disposition": f'attachment; filename="{study_id}-snapshot.html"'},
             )
         if fmt == "json":
+            if study.get("study_type") == "custom_query":
+                return StreamingResponse(
+                    stream_custom_query_json(client, study),
+                    media_type="application/json; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{study_id}.json"'},
+                )
             content = export_study_to_json(study)
             return PlainTextResponse(
                 content,
@@ -289,6 +302,12 @@ def create_app() -> FastAPI:
                 content,
                 media_type="text/markdown; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{study_id}.md"'},
+            )
+        if study.get("study_type") == "custom_query":
+            return StreamingResponse(
+                stream_custom_query_csv(client, study),
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{study_id}.csv"'},
             )
         content = export_study_to_csv(study)
         return PlainTextResponse(
