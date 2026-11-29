@@ -448,6 +448,10 @@ export default function App() {
   }, [activeChapter, chapterCount]);
 
   useEffect(() => {
+    setPendingLargeDownload(null);
+  }, [activeStudy?.id]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (modalOpen) return;
       if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {

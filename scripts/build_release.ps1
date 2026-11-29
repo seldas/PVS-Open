@@ -32,10 +32,11 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
 $ReleaseDir = Join-Path $Root "releases"
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
-Start-Sleep -Seconds 2
-$ZipPath = Join-Path $ReleaseDir "PVS-Open-0.1.0-win64-portable.zip"
+$Version = (& $Py -c "import pvs_open; print(pvs_open.__version__)").Trim()
+$ZipPath = Join-Path $ReleaseDir "PVS-Open-$Version-win64-portable.zip"
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
-Compress-Archive -Path (Join-Path $Root "dist\PVS-Open.exe"), (Join-Path $Root "README.md") -DestinationPath $ZipPath
+& $Py -c "import zipfile; z=zipfile.ZipFile(r'$ZipPath', 'w', zipfile.ZIP_DEFLATED); z.write(r'dist\PVS-Open.exe', 'PVS-Open.exe'); z.write('README.md', 'README.md'); z.close()"
+if ($LASTEXITCODE -ne 0) { throw "Failed to create portable ZIP." }
 Write-Host "Created portable release: $ZipPath"
 
 Write-Host "[5/5] Checking for Inno Setup compiler (ISCC.exe)..."

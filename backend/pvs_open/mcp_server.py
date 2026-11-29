@@ -496,6 +496,25 @@ def openfda_export_study(study_id: str, fmt: str = "html") -> str:
 
     norm = fmt.lower().strip()
     if study.get("study_type") == "custom_query" and norm in ("csv", "json"):
+        payload = study.get("payload") or {}
+        total_rows = int((payload.get("totals") or {}).get("total_matching_reports") or 0)
+        if payload.get("mode") == "cases" and total_rows > 10_000:
+            base_url = _dashboard_url(settings.host, settings.port, None, ensure_running=not settings.cloud_mode, settings=settings)
+            return _to_json(
+                {
+                    "study_id": study_id,
+                    "status": "use_browser_streaming_download",
+                    "total_matching_reports": total_rows,
+                    "download_url": f"{base_url}/api/studies/{study_id}/export?fmt={norm}",
+                    "dashboard_url": _dashboard_url(settings.host, settings.port, study_id, ensure_running=False, settings=settings),
+                    "reason": (
+                        f"This study matches {total_rows:,} FAERS case records. Exporting >10,000 rows synchronously inside "
+                        "an MCP tool call may hit client tool timeouts. Use the direct browser streaming download URL instead "
+                        "(streams 100% untruncated without timeout)."
+                    ),
+                }
+            )
+
         ext = norm
         out_path = settings.exports_dir / f"{study_id}.{ext}"
         stream = stream_custom_query_csv(client, study) if norm == "csv" else stream_custom_query_json(client, study)
