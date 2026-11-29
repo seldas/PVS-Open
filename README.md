@@ -1,23 +1,17 @@
 # PVS-Open
 
 <details>
-<summary><strong>Changelog — Latest: v0.2.0 (AI-Native Interactive Query Co-Pilot &amp; Full Streaming Export)</strong></summary>
+<summary><strong>Changelog — Latest: v0.2.0 (Guided Querying &amp; Full Downloads)</strong></summary>
 
 ### v0.2.0
-- **Two-Phase Interactive Querying (Preflight → Confirm → Execute)**:
-  - Added `openfda_preflight_query` and `openfda_resolve_terms` to check step-by-step hit counts, catch zero-hit bottlenecks, resolve brand vs. active-substance scope, and suggest real MedDRA Preferred Terms before pulling full data.
-  - Added `openfda_run_query` for flexible multi-filter FAERS queries and custom `group_by` aggregations.
-- **Broad-Query & Token-Budget Guardrails**:
-  - Automatically pauses overly broad raw-case queries (>5,000 matches or unanchored filters) with a clear explanation, narrowing suggestions, and an explicit user-confirmed override path.
-  - Strictly caps chat and UI previews at 5 items to stay fast and token-efficient.
-- **100% Untruncated Streaming Export (CSV & JSON)**:
-  - Instant 5-row preview decoupled from full streaming export using openFDA's maximum `limit=1000` page size and automatic binary `receivedate` sharding above the 25,000-record `skip` window.
-  - Smart free openFDA API key detection & 2-step setup guide before large downloads, with automatic smooth pacing (~1.55s/page) and `Retry-After` 429 backoff if proceeding without a key.
-- **Minimalist Custom Query Web View**:
-  - Clean single-screen layout displaying **Query Logic** (plain explanation + filter pills + copyable exact openFDA API URL), **Result Preview (max 5 items)**, and **Download All (CSV / JSON / Snapshot HTML)**.
+- **Check before you pull**: When your question has several filters or everyday wording, your AI now runs a quick pre-check first — showing how many FDA reports match, catching terms that don't match FDA wording, and suggesting exact terms or brand-vs-generic options before pulling full results.
+- **No walls of text**: Chat and page previews stay concise (at most 5 sample items), so you confirm the exact question first instead of getting flooded with huge tables.
+- **Friendly pause on huge queries**: If a question is very broad (thousands of raw reports), PVS-Open pauses, explains why, and lets you narrow it down, view a grouped summary, or confirm if you still want to proceed.
+- **True full downloads (CSV & JSON)**: Download every matching FDA report without silent cutoffs — with a helpful prompt to add a free FDA API key for faster large downloads, or automatic gentle pacing if you prefer to skip the key.
+- **Clean custom query view**: A simple, focused page showing your confirmed question in plain English, the exact FDA link used, a 5-row preview, and one-click CSV / JSON download buttons.
 
 ### v0.1.0
-- Initial public release with 15 openFDA FAERS & SPL MCP tools, scroll-animated Web Companion, standalone Windows `PVS-Open.exe`, 1-click Antigravity & ChatGPT / Codex setup, and `#PVS-Open --help` onboarding.
+- First public release: explore public FDA medication safety reports in plain English, view calm scroll-through visual stories, connect to Antigravity or ChatGPT / Codex in one click, and type `#PVS-Open --help` for guided starter ideas.
 
 </details>
 
