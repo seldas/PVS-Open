@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for building standalone single-file PVS-Open.exe (no Python/Node required)."""
+"""PyInstaller spec for building standalone onedir PVS-Open bundle (no UPX, lower AV false positives)."""
 
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 root = Path(SPECPATH).parent
 static_dir = root / "backend" / "pvs_open" / "static"
+version_file = Path(SPECPATH) / "version_info.txt"
 
 hidden_imports = (
     collect_submodules("uvicorn")
@@ -32,13 +33,22 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="PVS-Open",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=True,
+    version=str(version_file) if version_file.is_file() else None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="PVS-Open",
 )

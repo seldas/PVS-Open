@@ -35,13 +35,13 @@ Get-ChildItem -Path $ReleaseDir -Filter "pvs_open-$Version-*.whl" -ErrorAction S
 if ($LASTEXITCODE -ne 0) { throw "Wheel build failed." }
 Write-Host "Created wheel: $ReleaseDir\pvs_open-$Version-py3-none-any.whl"
 
-Write-Host "[5/6] Building standalone PVS-Open.exe..."
+Write-Host "[5/6] Building standalone PVS-Open onedir bundle (no UPX)..."
 & $Py -m PyInstaller --noconfirm --clean (Join-Path $Root "packaging\pvs_open.spec")
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
 
 $ZipPath = Join-Path $ReleaseDir "PVS-Open-$Version-win64-portable.zip"
 if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
-& $Py -c "import zipfile; z=zipfile.ZipFile(r'$ZipPath', 'w', zipfile.ZIP_DEFLATED); z.write(r'dist\PVS-Open.exe', 'PVS-Open.exe'); z.write('README.md', 'README.md'); z.close()"
+& $Py -c "import pathlib, zipfile; root=pathlib.Path(r'dist\PVS-Open'); z=zipfile.ZipFile(r'$ZipPath', 'w', zipfile.ZIP_DEFLATED); [z.write(p, p.relative_to(root).as_posix()) for p in sorted(root.rglob('*')) if p.is_file()]; z.write('README.md', 'README.md'); z.close()"
 if ($LASTEXITCODE -ne 0) { throw "Failed to create portable ZIP." }
 Write-Host "Created portable release: $ZipPath"
 
